@@ -1,258 +1,594 @@
-﻿import SwiftUI
+import AVFoundation
+import SwiftUI
 import UIKit
 import VisionKit
+
+/// Semantic palette shared with Android (`MainActivity.java`) and Windows (`design_tokens.py`, REQ-039).
+private enum BrandTheme {
+    static let background = Color(red: 16 / 255, green: 24 / 255, blue: 21 / 255)      // #101815
+    static let surface = Color(red: 27 / 255, green: 41 / 255, blue: 34 / 255)         // #1B2922
+    static let control = Color(red: 36 / 255, green: 57 / 255, blue: 46 / 255)         // #24392E
+    static let border = Color(red: 54 / 255, green: 81 / 255, blue: 68 / 255)          // #365144
+    static let text = Color(red: 235 / 255, green: 245 / 255, blue: 240 / 255)         // #EBF5F0
+    static let muted = Color(red: 164 / 255, green: 185 / 255, blue: 174 / 255)        // #A4B9AE
+    static let accent = Color(red: 128 / 255, green: 232 / 255, blue: 186 / 255)       // #80E8BA
+    static let accentText = Color(red: 16 / 255, green: 32 / 255, blue: 25 / 255)      // #102019
+    static let warning = Color(red: 246 / 255, green: 166 / 255, blue: 150 / 255)      // #F6A696
+    static let errorSurface = Color(red: 42 / 255, green: 24 / 255, blue: 22 / 255)
+    static let disabled = Color(red: 35 / 255, green: 52 / 255, blue: 43 / 255)        // #23342B
+    static let disabledText = Color(red: 131 / 255, green: 152 / 255, blue: 139 / 255) // #83988B
+}
 
 struct ContentView: View {
     @ObservedObject var model: BridgeModel
     @State private var showingScanner = false
+    @State private var cameraAuth = AVCaptureDevice.authorizationStatus(for: .video)
+    @State private var scannerNotice: String?
+    @State private var laptopPendingDelete: SavedLaptop?
+
+    private var activeSession: Bool {
+        model.isConnected || model.isConnecting
+    }
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 18) {
+            VStack(alignment: .leading, spacing: 16) {
                 header
-                pairingCard
-                microphoneCard
+                statusCard
                 if let error = model.errorMessage {
-                    Text(error)
-                        .font(.footnote)
-                        .foregroundStyle(.red)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(.horizontal, 4)
+                    errorBanner(error)
+                }
+                if model.isConnected {
+                    microphoneCard
+                }
+                if !activeSession {
+                    pairingCard
                 }
                 footer
             }
             .padding(20)
         }
-        .background(Color(uiColor: .systemGroupedBackground))
+        .scrollDismissesKeyboard(.interactively)
+        .background(BrandTheme.background.ignoresSafeArea())
+        .tint(BrandTheme.accent)
+        .preferredColorScheme(.dark)
+        .safeAreaInset(edge: .bottom) {
+            if activeSession {
+                sessionFooter
+            }
+        }
         .sheet(isPresented: $showingScanner) {
             scannerSheet
+                .preferredColorScheme(.dark)
+        }
+        .alert(
+            "Удалить ноутбук?",
+            isPresented: Binding(
+                get: { laptopPendingDelete != nil },
+                set: { if !$0 { laptopPendingDelete = nil } }
+            ),
+            presenting: laptopPendingDelete
+        ) { laptop in
+            Button("Удалить", role: .destructive) {
+                model.removeLaptop(laptop)
+                laptopPendingDelete = nil
+            }
+            Button("Отмена", role: .cancel) {
+                laptopPendingDelete = nil
+            }
+        } message: { laptop in
+            Text("Удалить «\(laptop.name)» из сохранённых? Чтобы подключить его снова, понадобится QR-код.")
         }
     }
 
     // MARK: - Header
 
     private var header: some View {
-        VStack(spacing: 10) {
-            Logomark()
-            Text("RemonteVoice")
-                .font(.system(size: 32, weight: .bold, design: .rounded))
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(model.isConnected ? Color.green : Color.secondary.opacity(0.45))
-                    .frame(width: 9, height: 9)
-                Text(model.status)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
+        VStack(alignment: .leading, spacing: 6) {
+            Text("ТЕЛЕФОН И НОУТБУК · ОДНО ПОДКЛЮЧЕНИЕ")
+                .font(.system(size: 11, weight: .semibold))
+                .tracking(0.8)
+                .foregroundStyle(BrandTheme.accent)
+
+            HStack(spacing: 12) {
+                Image("Logo")
+                    .resizable()
+                    .interpolation(.high)
+                    .scaledToFit()
+                    .frame(width: 32, height: 32)
+                    .padding(4)
+                    .background(BrandTheme.surface, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 11, style: .continuous)
+                            .stroke(BrandTheme.border, lineWidth: 1)
+                    )
+                    .accessibilityHidden(true)
+
+                Text("RemonteVoice")
+                    .font(.system(size: 28, weight: .bold))
+                    .foregroundStyle(BrandTheme.text)
             }
+
+            Text("Говорите с телефона. Слушайте ноутбук в наушниках.")
+                .font(.system(size: 14))
+                .foregroundStyle(BrandTheme.muted)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.top, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.bottom, 4)
     }
 
-    // MARK: - Pairing
+    // MARK: - Session status card
+
+    private var statusCaption: String {
+        if model.isConnected { return "● СЕАНС АКТИВЕН" }
+        if model.isConnecting { return "● ПОДКЛЮЧЕНИЕ…" }
+        return "● СЕАНС НЕ АКТИВЕН"
+    }
+
+    private var statusCard: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(statusCaption)
+                .font(.system(size: 11, weight: .semibold))
+                .tracking(0.7)
+                .foregroundStyle(activeSession ? BrandTheme.accent : BrandTheme.muted)
+
+            Text(model.status)
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(BrandTheme.text)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text(model.activeHostLabel ?? "Одна локальная сеть с ноутбуком")
+                .font(.system(size: 13))
+                .foregroundStyle(BrandTheme.muted)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 20)
+        .padding(.vertical, 16)
+        .background(BrandTheme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(BrandTheme.border, lineWidth: 1)
+        )
+    }
+
+    private func errorBanner(_ message: String) -> some View {
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .foregroundStyle(BrandTheme.warning)
+                .font(.system(size: 16))
+                .padding(.top, 1)
+
+            Text(message)
+                .font(.system(size: 13))
+                .foregroundStyle(BrandTheme.warning)
+                .frame(maxWidth: .infinity, alignment: .leading)
+
+            Button {
+                model.errorMessage = nil
+            } label: {
+                Image(systemName: "xmark")
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(BrandTheme.muted)
+                    .padding(4)
+            }
+            .accessibilityLabel("Закрыть сообщение об ошибке")
+        }
+        .padding(14)
+        .background(BrandTheme.errorSurface, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(BrandTheme.warning.opacity(0.6), lineWidth: 1)
+        )
+    }
+
+    // MARK: - Pairing card
 
     private var pairingCard: some View {
-        card(title: "РќРѕСѓС‚Р±СѓРє", systemImage: "laptopcomputer") {
-            if let pairing = model.pairingInfo {
-                pairedContent(pairing)
-            } else {
-                unpairedContent
+        brandCard(title: "Подключить ноутбук") {
+            VStack(alignment: .leading, spacing: 14) {
+                Text(model.laptops.isEmpty
+                     ? "Откройте RemonteVoice на ноутбуке и отсканируйте QR-код. После подключения здесь появится сохранённый ноутбук."
+                     : "Сохранённые ноутбуки. Подключитесь в одно нажатие или отсканируйте QR-код нового ноутбука.")
+                    .font(.system(size: 14))
+                    .foregroundStyle(BrandTheme.muted)
+
+                if !model.laptops.isEmpty {
+                    VStack(spacing: 10) {
+                        ForEach(model.laptops) { laptop in
+                            savedLaptopRow(laptop)
+                        }
+                    }
+                }
+
+                brandButton(
+                    "Сканировать QR-код",
+                    systemImage: "qrcode.viewfinder",
+                    style: model.laptops.isEmpty ? .primary : .secondary
+                ) {
+                    openScanner()
+                }
+
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Или вставьте ссылку сопряжения")
+                        .font(.system(size: 13))
+                        .foregroundStyle(BrandTheme.muted)
+
+                    TextField(
+                        "remontevoice://pair?…",
+                        text: $model.linkInput,
+                        prompt: Text("remontevoice://pair?…").foregroundColor(BrandTheme.disabledText)
+                    )
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .keyboardType(.URL)
+                    .font(.system(size: 14, design: .monospaced))
+                    .foregroundStyle(BrandTheme.text)
+                    .padding(12)
+                    .background(BrandTheme.control, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .stroke(BrandTheme.border, lineWidth: 1)
+                    )
+
+                    HStack(spacing: 10) {
+                        brandButton("Из буфера", systemImage: "doc.on.clipboard", style: .secondary) {
+                            pastePairingLink()
+                        }
+                        brandButton("Подключиться", systemImage: "arrow.right.circle", style: .secondary) {
+                            model.connectFromInput()
+                        }
+                        .disabled(model.linkInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
+                }
             }
         }
     }
 
-    private func pairedContent(_ pairing: PairingInfo) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
+    private func savedLaptopRow(_ laptop: SavedLaptop) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(verbatim: "\(pairing.host):\(pairing.port)")
-                    .font(.system(.title3, design: .monospaced))
-                Text(model.isConnected ? "РџРѕРґРєР»СЋС‡РµРЅРѕ" : "РЎРѕРїСЂСЏР¶РµРЅРёРµ СЃРѕС…СЂР°РЅРµРЅРѕ")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
+                Text(laptop.name)
+                    .font(.system(size: 17, weight: .bold))
+                    .foregroundStyle(BrandTheme.text)
+
+                Text(laptopDetailText(laptop))
+                    .font(.system(size: 13))
+                    .foregroundStyle(BrandTheme.muted)
             }
 
-            primaryButton(
-                model.isConnected ? "РћС‚РєР»СЋС‡РёС‚СЊ" : "РџРѕРґРєР»СЋС‡РёС‚СЊ",
-                systemImage: model.isConnected ? "stop.circle" : "play.circle",
-                tint: model.isConnected ? .red : .green
-            ) {
-                if model.isConnected {
-                    model.disconnect()
-                } else {
-                    model.connect()
+            HStack(spacing: 10) {
+                brandButton("Подключиться", systemImage: "play.fill", style: .primary, minHeight: 46) {
+                    model.connect(to: laptop)
                 }
-            }
-            .disabled(model.isConnecting || model.pairingInfo == nil)
-
-            VStack(spacing: 10) {
-                secondaryButton("РЎРєР°РЅРёСЂРѕРІР°С‚СЊ QR-РєРѕРґ", systemImage: "qrcode.viewfinder") {
-                    showingScanner = true
-                }
-                secondaryButton("РЎРјРµРЅРёС‚СЊ РЅРѕСѓС‚Р±СѓРє", systemImage: "arrow.triangle.2.circlepath") {
-                    model.forgetPairing()
-                    showingScanner = true
+                brandButton("Удалить", systemImage: "trash", style: .surface, minHeight: 46) {
+                    laptopPendingDelete = laptop
                 }
             }
         }
-    }
-    private var unpairedContent: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("РћС‚РєСЂРѕР№С‚Рµ RemonteVoice РЅР° РЅРѕСѓС‚Р±СѓРєРµ, РЅР°Р¶РјРёС‚Рµ В«РќР°С‡Р°С‚СЊ РїРѕРґРєР»СЋС‡РµРЅРёРµВ» Рё РѕС‚СЃРєР°РЅРёСЂСѓР№С‚Рµ QR-РєРѕРґ РїСЂСЏРјРѕ Р·РґРµСЃСЊ.")
-                .font(.callout)
-                .foregroundStyle(.secondary)
-
-            primaryButton("РђРєС‚РёРІРёСЂРѕРІР°С‚СЊ", systemImage: "qrcode.viewfinder", tint: .green) {
-                showingScanner = true
-            }
-
-            secondaryButton("Р’СЃС‚Р°РІРёС‚СЊ СЃСЃС‹Р»РєСѓ РёР· Р±СѓС„РµСЂР°", systemImage: "doc.on.clipboard") {
-                pastePairingLink()
-            }
-        }
+        .padding(14)
+        .background(BrandTheme.control, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .stroke(BrandTheme.border, lineWidth: 1)
+        )
     }
 
-    // MARK: - Microphone
+    // MARK: - Microphone card
 
     private var microphoneCard: some View {
-        card(title: "РњРёРєСЂРѕС„РѕРЅ iPhone в†’ РЅРѕСѓС‚Р±СѓРє", systemImage: "mic") {
-            VStack(spacing: 12) {
-                primaryButton(
-                    model.microphoneEnabled ? "Р’С‹РєР»СЋС‡РёС‚СЊ РјРёРєСЂРѕС„РѕРЅ" : "Р’РєР»СЋС‡РёС‚СЊ РјРёРєСЂРѕС„РѕРЅ",
+        brandCard(title: "Микрофон телефона") {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Звук ноутбука → телефон")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(BrandTheme.accent)
+
+                brandButton(
+                    model.isChangingMicrophone
+                        ? "Подтверждение…"
+                        : (model.microphoneEnabled ? "Выключить микрофон" : "Включить микрофон"),
                     systemImage: model.microphoneEnabled ? "mic.slash.fill" : "mic.fill",
-                    tint: model.microphoneEnabled ? .red : .green
+                    style: model.microphoneEnabled ? .warning : .primary,
+                    minHeight: 62
                 ) {
                     model.setMicrophoneEnabled(!model.microphoneEnabled)
                 }
                 .disabled(!model.isConnected || model.isChangingMicrophone)
 
-                Text(model.microphoneEnabled
-                     ? "Р“РѕР»РѕСЃ РїРѕСЃС‚СѓРїР°РµС‚ РІ РІРёСЂС‚СѓР°Р»СЊРЅС‹Р№ РјРёРєСЂРѕС„РѕРЅ Windows."
-                     : "РњРёРєСЂРѕС„РѕРЅ РІС‹РєР»СЋС‡РµРЅ. Р—РІСѓРє РЅРѕСѓС‚Р±СѓРєР° РїСЂРѕРґРѕР»Р¶Р°РµС‚ РёРґС‚Рё РЅР° iPhone.")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity)
+                Text("Микрофон включается только по вашему нажатию. Звук ноутбука работает и с выключенным микрофоном. Для разговора используйте наушники.")
+                    .font(.system(size: 13))
+                    .foregroundStyle(BrandTheme.muted)
             }
         }
     }
 
-    // MARK: - Footer and scanner sheet
+    // MARK: - Footer & Disconnect Bar
 
     private var footer: some View {
-        Text("РћР±Р° СѓСЃС‚СЂРѕР№СЃС‚РІР° РґРѕР»Р¶РЅС‹ Р±С‹С‚СЊ РІ РѕРґРЅРѕР№ Wi-Fi СЃРµС‚Рё. РџРѕРґРєР»СЋС‡РёС‚Рµ РЅР°СѓС€РЅРёРєРё Рє iPhone РґР»СЏ РїСЂРёРІР°С‚РЅРѕРіРѕ РїСЂРѕСЃР»СѓС€РёРІР°РЅРёСЏ.")
-            .font(.footnote)
-            .foregroundStyle(.secondary)
-            .multilineTextAlignment(.center)
-            .padding(.top, 4)
+        Text("Прямое соединение внутри локальной сети. Звук не записывается.")
+            .font(.system(size: 12))
+            .foregroundStyle(BrandTheme.muted)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.top, 2)
     }
+
+    private var sessionFooter: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Завершить сеанс и вернуть звук на ноутбук")
+                .font(.system(size: 12))
+                .foregroundStyle(BrandTheme.muted)
+
+            brandButton("Отключиться", systemImage: "stop.circle", style: .secondary) {
+                model.disconnect()
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.top, 12)
+        .padding(.bottom, 12)
+        .frame(maxWidth: .infinity)
+        .background(BrandTheme.surface)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(BrandTheme.border)
+                .frame(height: 1)
+        }
+    }
+
+    // MARK: - Scanner sheet
 
     @ViewBuilder
     private var scannerSheet: some View {
         NavigationStack {
-            Group {
-                if DataScannerViewController.isSupported {
-                    LinkScanner { payload in
-                        showingScanner = false
-                        model.applyPayload(payload)
-                    }
-                    .ignoresSafeArea()
-                } else {
-                    ContentUnavailableView(
-                        "РЎРєР°РЅРµСЂ РЅРµРґРѕСЃС‚СѓРїРµРЅ",
-                        systemImage: "camera",
-                        description: Text("РћС‚СЃРєР°РЅРёСЂСѓР№С‚Рµ QR-РєРѕРґ РєР°РјРµСЂРѕР№ iPhone РёР»Рё РІСЃС‚Р°РІСЊС‚Рµ СЃСЃС‹Р»РєСѓ РёР· Р±СѓС„РµСЂР° РѕР±РјРµРЅР°.")
-                    )
+            ZStack(alignment: .top) {
+                BrandTheme.background.ignoresSafeArea()
+                scannerContent
+                if let scannerNotice {
+                    Text(scannerNotice)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(BrandTheme.text)
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .background(BrandTheme.surface.opacity(0.94), in: Capsule())
+                        .overlay(Capsule().stroke(BrandTheme.warning, lineWidth: 1))
+                        .padding(.top, 16)
+                        .padding(.horizontal, 20)
                 }
             }
-            .navigationTitle("РЎРєР°РЅРёСЂРѕРІР°РЅРёРµ QR")
+            .navigationTitle("Сканирование QR")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("РћС‚РјРµРЅР°") { showingScanner = false }
+                    Button("Отмена") { showingScanner = false }
+                        .foregroundStyle(BrandTheme.accent)
+                }
+            }
+            .task {
+                await prepareCameraPermission()
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var scannerContent: some View {
+        switch cameraAuth {
+        case .authorized:
+            if DataScannerViewController.isSupported && DataScannerViewController.isAvailable {
+                LinkScanner(
+                    validatePayload: { payload in
+                        let trimmed = payload.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard let url = URL(string: trimmed) else { return false }
+                        return (try? PairingInfo.parse(pairingLink: url)) != nil
+                    },
+                    onPayload: { payload in
+                        showingScanner = false
+                        scannerNotice = nil
+                        _ = model.applyPayload(payload)
+                    },
+                    onInvalidCode: {
+                        scannerNotice = "Это не QR-код RemonteVoice. Наведите камеру на QR в окне ноутбука."
+                    },
+                    onError: { message in
+                        showingScanner = false
+                        model.errorMessage = message
+                    }
+                )
+                .ignoresSafeArea()
+            } else {
+                scannerUnavailable(
+                    title: "Сканер недоступен",
+                    description: "Камера для сканирования QR сейчас недоступна. Вставьте ссылку из буфера обмена на главном экране.",
+                    showSettings: false
+                )
+            }
+        case .notDetermined:
+            VStack(spacing: 14) {
+                ProgressView()
+                    .tint(BrandTheme.accent)
+                Text("Запрос доступа к камере…")
+                    .font(.system(size: 15))
+                    .foregroundStyle(BrandTheme.muted)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        case .denied, .restricted:
+            scannerUnavailable(
+                title: "Нет доступа к камере",
+                description: "Разрешите RemonteVoice доступ к камере в Настройках iPhone или вставьте ссылку из буфера обмена.",
+                showSettings: true
+            )
+        @unknown default:
+            scannerUnavailable(
+                title: "Сканер недоступен",
+                description: "Отсканируйте QR-код камерой iPhone или вставьте ссылку из буфера обмена.",
+                showSettings: false
+            )
+        }
+    }
+
+    private func scannerUnavailable(title: String, description: String, showSettings: Bool) -> some View {
+        VStack(spacing: 16) {
+            Image(systemName: "camera")
+                .font(.system(size: 40))
+                .foregroundStyle(BrandTheme.accent)
+            Text(title)
+                .font(.system(size: 20, weight: .bold))
+                .foregroundStyle(BrandTheme.text)
+            Text(description)
+                .font(.system(size: 14))
+                .foregroundStyle(BrandTheme.muted)
+                .multilineTextAlignment(.center)
+            if showSettings {
+                brandButton("Открыть настройки", systemImage: "gearshape", style: .primary) {
+                    if let url = URL(string: UIApplication.openSettingsURLString) {
+                        UIApplication.shared.open(url)
+                    }
                 }
             }
         }
+        .padding(24)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     // MARK: - Building blocks
 
-    private func card<Content: View>(
+    private enum ButtonTone {
+        case primary
+        case secondary
+        case surface
+        case warning
+    }
+
+    private func brandCard<Content: View>(
         title: String,
-        systemImage: String,
         @ViewBuilder content: () -> Content
     ) -> some View {
         VStack(alignment: .leading, spacing: 14) {
-            Label(title, systemImage: systemImage)
-                .font(.headline)
+            Text(title)
+                .font(.system(size: 18, weight: .bold))
+                .foregroundStyle(BrandTheme.text)
             content()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(18)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .padding(20)
+        .background(BrandTheme.surface, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 20, style: .continuous)
+                .stroke(BrandTheme.border, lineWidth: 1)
+        )
     }
 
-    private func primaryButton(
+    private func brandButton(
         _ title: String,
         systemImage: String,
-        tint: Color,
+        style: ButtonTone,
+        minHeight: CGFloat = 52,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
-            Label(title, systemImage: systemImage)
-                .font(.headline)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 4)
+            BrandButtonLabel(
+                title: title,
+                systemImage: systemImage,
+                style: style,
+                minHeight: minHeight
+            )
         }
-        .buttonStyle(.borderedProminent)
-        .controlSize(.large)
-        .tint(tint)
+        .buttonStyle(.plain)
     }
 
-    private func secondaryButton(
-        _ title: String,
-        systemImage: String,
-        action: @escaping () -> Void
-    ) -> some View {
-        Button(action: action) {
+    private struct BrandButtonLabel: View {
+        @Environment(\.isEnabled) private var isEnabled
+        let title: String
+        let systemImage: String
+        let style: ButtonTone
+        let minHeight: CGFloat
+
+        private var backgroundColor: Color {
+            guard isEnabled else { return BrandTheme.disabled }
+            switch style {
+            case .primary: return BrandTheme.accent
+            case .secondary: return BrandTheme.control
+            case .surface: return BrandTheme.surface
+            case .warning: return BrandTheme.warning
+            }
+        }
+
+        private var foregroundColor: Color {
+            guard isEnabled else { return BrandTheme.disabledText }
+            switch style {
+            case .primary, .warning: return BrandTheme.accentText
+            case .secondary, .surface: return BrandTheme.text
+            }
+        }
+
+        private var borderColor: Color? {
+            guard isEnabled else { return BrandTheme.border.opacity(0.5) }
+            switch style {
+            case .primary, .warning: return nil
+            case .secondary, .surface: return BrandTheme.border
+            }
+        }
+
+        var body: some View {
             Label(title, systemImage: systemImage)
-                .font(.subheadline.weight(.semibold))
+                .font(.system(size: 16, weight: .semibold))
                 .lineLimit(1)
-                .minimumScaleFactor(0.85)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 2)
+                .minimumScaleFactor(0.8)
+                .foregroundStyle(foregroundColor)
+                .frame(maxWidth: .infinity, minHeight: minHeight)
+                .padding(.horizontal, 14)
+                .background(backgroundColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .overlay {
+                    if let borderColor {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .stroke(borderColor, lineWidth: 1)
+                    }
+                }
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
-        .buttonStyle(.bordered)
-        .controlSize(.large)
+    }
+
+    private func openScanner() {
+        scannerNotice = nil
+        cameraAuth = AVCaptureDevice.authorizationStatus(for: .video)
+        showingScanner = true
+    }
+
+    private func prepareCameraPermission() async {
+        let status = AVCaptureDevice.authorizationStatus(for: .video)
+        cameraAuth = status
+        if status == .notDetermined {
+            let granted = await AVCaptureDevice.requestAccess(for: .video)
+            cameraAuth = granted ? .authorized : .denied
+        }
     }
 
     private func pastePairingLink() {
-        guard let text = UIPasteboard.general.string else {
-            model.errorMessage = "Р‘СѓС„РµСЂ РѕР±РјРµРЅР° РїСѓСЃС‚."
+        guard let text = UIPasteboard.general.string,
+              !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            model.errorMessage = "Буфер обмена пуст."
             return
         }
-        model.applyPayload(text)
+        model.linkInput = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        _ = model.applyPayload(text)
     }
-}
 
-/// Brand mark drawn in SwiftUI: a ring with a waveform. Drawing it in code
-/// keeps the mark crisp and avoids the clipping the image asset showed.
-private struct Logomark: View {
-    private let brand = Color(red: 0.494, green: 0.906, blue: 0.529)
-
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(brand, lineWidth: 6)
-            HStack(alignment: .center, spacing: 6) {
-                ForEach(Array([0.42, 0.72, 1.0, 0.72, 0.42].enumerated()), id: \.offset) { _, factor in
-                    Capsule()
-                        .fill(brand)
-                        .frame(width: 7, height: 44 * factor)
-                }
-            }
+    private func laptopDetailText(_ laptop: SavedLaptop) -> String {
+        guard laptop.lastConnectedAt > 0 else {
+            return "Был подключён ранее · \(laptop.lastIP)"
         }
-        .frame(width: 92, height: 92)
-        .accessibilityHidden(true)
+        let date = Date(timeIntervalSince1970: laptop.lastConnectedAt)
+        let calendar = Calendar.current
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "ru_RU")
+        let prefix: String
+        if calendar.isDateInToday(date) {
+            formatter.dateFormat = "HH:mm"
+            prefix = "Был подключён сегодня в \(formatter.string(from: date))"
+        } else if calendar.isDateInYesterday(date) {
+            formatter.dateFormat = "HH:mm"
+            prefix = "Был подключён вчера в \(formatter.string(from: date))"
+        } else {
+            formatter.dateFormat = "d MMM в HH:mm"
+            prefix = "Был подключён \(formatter.string(from: date))"
+        }
+        return "\(prefix) · \(laptop.lastIP)"
     }
 }

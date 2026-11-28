@@ -4,16 +4,20 @@ import Security
 
 @MainActor
 final class BridgeClient {
-    var onConnected: (@MainActor (String) -> Void)?
+    var onConnected: (@MainActor (String, String?) -> Void)?
     var onMicrophoneState: (@MainActor (Bool) -> Void)?
+    var onCloseCode: (@MainActor (Int) -> Void)?
     var onDisconnected: (@MainActor (String?) -> Void)?
 
     private let pairing: PairingInfo
+    private let deviceID: String
+    private let deviceName: String
     private let audio = PhoneAudioEngine()
     private var session: URLSession?
     private var socket: URLSessionWebSocketTask?
     private var writer: BoundedSocketWriter?
     private var receiveTask: Task<Void, Never>?
+    private var pingTask: Task<Void, Never>?
     private var connectTimeoutTask: Task<Void, Never>?
     private var microphoneTimeoutTask: Task<Void, Never>?
     private var pendingMicrophone: MicrophoneRequest?
@@ -22,6 +26,7 @@ final class BridgeClient {
     private var isConnected = false
     private var microphoneEnabled = false
     private var changingMicrophone = false
+    private var recordedCloseCode: Int?
 
     private struct MicrophoneRequest {
         let id: UUID
@@ -29,8 +34,10 @@ final class BridgeClient {
         let continuation: CheckedContinuation<Void, Error>
     }
 
-    init(pairing: PairingInfo) {
+    init(pairing: PairingInfo, deviceID: String, deviceName: String) {
         self.pairing = pairing
+        self.deviceID = deviceID
+        self.deviceName = deviceName
     }
 
     func connect() async throws {
@@ -43,8 +50,14 @@ final class BridgeClient {
         connectStarted = true
         let configuration = URLSessionConfiguration.default
         configuration.timeoutIntervalForRequest = 8
-        // The delegate owns only the immutable pin; it cannot retain this client.
-        let delegate = PinnedSessionDelegate(fingerprint: pairing.fingerprint)
+        let delegate = PinnedSessionDelegate(
+            fingerprint: pairing.fingerprint,
+            onSocketClosed: { [weak self] code in
+                Task { @MainActor [weak self] in
+                    self?.handleSocketCloseCode(code)
+                }
+            }
+        )
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         self.session = session
         let socket = session.webSocketTask(with: url)
@@ -59,7 +72,13 @@ final class BridgeClient {
 
         do {
             // No writer or microphone exists during this single authentication send.
-            try await socket.send(.string(jsonString(["type": "auth", "credential": credential])))
+            try await socket.send(.string(jsonString([
+                "type": "auth",
+                "credential": credential,
+                "audio_ready": true,
+                "device_id": deviceID,
+                "device_name": deviceName,
+            ])))
             try checkCurrent(socket)
             while true {
                 let message = try await socket.receive()
@@ -73,10 +92,21 @@ final class BridgeClient {
                     guard let token = control["credential"] as? String else {
                         throw PairingError.hostRejectedPairing
                     }
+                    let hostName = control["host_name"] as? String
+                    let audioReadyRequested = (control["audio_ready"] as? Bool) == true
                     try CredentialStore.save(token, for: pairing.fingerprint)
                     try checkCurrent(socket)
+                    audio.onFatalError = { [weak self] reason in
+                        Task { @MainActor [weak self] in
+                            self?.finishTerminal(message: reason)
+                        }
+                    }
                     try audio.startPlayback()
                     try checkCurrent(socket)
+                    if audioReadyRequested {
+                        try await socket.send(.string(jsonString(["type": "audio_ready"])))
+                        try checkCurrent(socket)
+                    }
                     writer = BoundedSocketWriter(socket: socket) { [weak self] message in
                         Task { @MainActor [weak self] in
                             self?.finishTerminal(message: message)
@@ -89,7 +119,8 @@ final class BridgeClient {
                         guard let self else { return }
                         await self.receiveLoop(socket)
                     }
-                    onConnected?(token)
+                    startPingLoop(socket)
+                    onConnected?(token, hostName)
                     return
                 case "auth_error":
                     throw PairingError.hostRejectedPairing
@@ -98,8 +129,10 @@ final class BridgeClient {
                 }
             }
         } catch {
-            finishTerminal(message: error.localizedDescription)
-            throw error
+            let code = resolvedCloseCode(for: socket)
+            let userMessage = userFacingMessage(for: error, closeCode: code)
+            finishTerminal(message: userMessage, closeCode: code)
+            throw userFailure(from: error, message: userMessage)
         }
     }
 
@@ -138,13 +171,39 @@ final class BridgeClient {
             onMicrophoneState?(enabled)
         } catch {
             // An unconfirmed mute or failed audio rollback must release Host routing.
-            finishTerminal(message: error.localizedDescription)
-            throw error
+            let code = socket.flatMap { resolvedCloseCode(for: $0) }
+            let userMessage = userFacingMessage(for: error, closeCode: code)
+            finishTerminal(message: userMessage, closeCode: code)
+            throw userFailure(from: error, message: userMessage)
         }
     }
 
+    func forgetDevice() {
+        writer?.sendControl(jsonString(["type": "forget_me"]))
+    }
+
     func disconnect() {
+        if let socket, socket.closeCode == .invalid {
+            socket.cancel(with: .normalClosure, reason: nil)
+        }
         finishTerminal(message: nil, notify: false)
+    }
+
+    private func handleSocketCloseCode(_ code: Int) {
+        if recordedCloseCode == nil {
+            recordedCloseCode = code
+        }
+        if isConnected || connectStarted {
+            onCloseCode?(code)
+        }
+    }
+
+    private func resolvedCloseCode(for candidate: URLSessionWebSocketTask) -> Int? {
+        if let recordedCloseCode {
+            return recordedCloseCode
+        }
+        let raw = candidate.closeCode.rawValue
+        return raw != 0 ? raw : nil
     }
 
     private func requestMicrophoneState(_ enabled: Bool) async throws {
@@ -195,7 +254,43 @@ final class BridgeClient {
                 }
             }
         } catch {
-            finishTerminal(message: error.localizedDescription)
+            let code = resolvedCloseCode(for: socket)
+            let userMessage = userFacingMessage(for: error, closeCode: code)
+            finishTerminal(message: userMessage, closeCode: code)
+        }
+    }
+
+    private func startPingLoop(_ socket: URLSessionWebSocketTask) {
+        pingTask?.cancel()
+        pingTask = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await Task.sleep(nanoseconds: 15_000_000_000) } catch { return }
+                guard let self, !self.terminal, self.isConnected, self.socket === socket else { return }
+                let pongOk = await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+                    final class PingGate: @unchecked Sendable {
+                        var done = false
+                    }
+                    let gate = PingGate()
+                    let timeoutTask = Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 5_000_000_000)
+                        guard !gate.done else { return }
+                        gate.done = true
+                        continuation.resume(returning: false)
+                    }
+                    socket.sendPing { error in
+                        Task { @MainActor in
+                            guard !gate.done else { return }
+                            gate.done = true
+                            timeoutTask.cancel()
+                            continuation.resume(returning: error == nil)
+                        }
+                    }
+                }
+                if !pongOk, !self.terminal, self.socket === socket {
+                    self.finishTerminal(message: BridgeError.connectionTimeout.localizedDescription)
+                    return
+                }
+            }
         }
     }
 
@@ -209,7 +304,37 @@ final class BridgeClient {
         guard !terminal, isConnected, socket != nil else { throw BridgeError.connectionClosed }
     }
 
-    private func finishTerminal(message: String?, notify: Bool = true) {
+    private func userFacingMessage(for error: Error, closeCode: Int?) -> String {
+        if let closeCode, let closeText = BridgeCloseCodes.message(for: closeCode) {
+            return closeText
+        }
+        if error is PairingError || error is BridgeError || error is PhoneAudioError || error is KeychainError {
+            return error.localizedDescription
+        }
+        let nsError = error as NSError
+        if nsError.domain == NSURLErrorDomain {
+            switch nsError.code {
+            case NSURLErrorTimedOut:
+                return BridgeError.connectionTimeout.localizedDescription
+            case NSURLErrorCannotConnectToHost, NSURLErrorNetworkConnectionLost, NSURLErrorNotConnectedToInternet:
+                return "Не удалось подключиться к ноутбуку. Проверьте Wi-Fi и статус RemonteVoice на ПК."
+            case NSURLErrorServerCertificateUntrusted, NSURLErrorSecureConnectionFailed:
+                return "Сертификат ноутбука не совпал с сохранённым отпечатком. Отсканируйте QR-код заново."
+            default:
+                break
+            }
+        }
+        return "Не удалось подключиться к ноутбуку. Проверьте Wi-Fi, программу на ПК и сопряжение."
+    }
+
+    private func userFailure(from error: Error, message: String) -> Error {
+        if error is PairingError || error is BridgeError || error is PhoneAudioError || error is KeychainError {
+            return error
+        }
+        return BridgeError.custom(message)
+    }
+
+    private func finishTerminal(message: String?, notify: Bool = true, closeCode: Int? = nil) {
         guard !terminal else { return }
         terminal = true
         isConnected = false
@@ -219,12 +344,17 @@ final class BridgeClient {
         connectTimeoutTask = nil
         microphoneTimeoutTask?.cancel()
         microphoneTimeoutTask = nil
+        pingTask?.cancel()
+        pingTask = nil
         receiveTask?.cancel()
         receiveTask = nil
         let pending = pendingMicrophone
         pendingMicrophone = nil
         writer?.close()
         writer = nil
+        if let closeCode {
+            handleSocketCloseCode(closeCode)
+        }
         // Cancel transport immediately so Host restores its devices even if audio cleanup fails.
         socket?.cancel()
         session?.invalidateAndCancel()
@@ -236,6 +366,7 @@ final class BridgeClient {
         let disconnectedCallback = onDisconnected
         onConnected = nil
         onMicrophoneState = nil
+        onCloseCode = nil
         onDisconnected = nil
         microphoneCallback?(false)
         if notify { disconnectedCallback?(message) }
@@ -426,11 +557,13 @@ final class BoundedSocketWriter {
     }
 }
 
-private final class PinnedSessionDelegate: NSObject, URLSessionDelegate {
+private final class PinnedSessionDelegate: NSObject, URLSessionDelegate, URLSessionWebSocketDelegate {
     private let fingerprint: String
+    private let onSocketClosed: (Int) -> Void
 
-    init(fingerprint: String) {
+    init(fingerprint: String, onSocketClosed: @escaping (Int) -> Void) {
         self.fingerprint = fingerprint
+        self.onSocketClosed = onSocketClosed
         super.init()
     }
 
@@ -441,7 +574,8 @@ private final class PinnedSessionDelegate: NSObject, URLSessionDelegate {
     ) {
         guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
               let trust = challenge.protectionSpace.serverTrust,
-              let certificate = SecTrustGetCertificateAtIndex(trust, 0) else {
+              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let certificate = chain.first else {
             completionHandler(.cancelAuthenticationChallenge, nil)
             return
         }
@@ -456,6 +590,15 @@ private final class PinnedSessionDelegate: NSObject, URLSessionDelegate {
         }
         completionHandler(.useCredential, URLCredential(trust: trust))
     }
+
+    func urlSession(
+        _ session: URLSession,
+        webSocketTask: URLSessionWebSocketTask,
+        didCloseWith closeCode: URLSessionWebSocketTask.CloseCode,
+        reason: Data?
+    ) {
+        onSocketClosed(closeCode.rawValue)
+    }
 }
 
 enum BridgeError: LocalizedError {
@@ -464,6 +607,7 @@ enum BridgeError: LocalizedError {
     case microphoneSwitchInProgress
     case microphoneStateTimeout
     case writerTimeout
+    case custom(String)
 
     var errorDescription: String? {
         switch self {
@@ -477,6 +621,8 @@ enum BridgeError: LocalizedError {
             return "Ноутбук не подтвердил состояние микрофона. Звук возвращается на ноутбук."
         case .writerTimeout:
             return "Передача звука остановилась. Соединение закрыто для возврата звука ноутбуку."
+        case .custom(let message):
+            return message
         }
     }
 }

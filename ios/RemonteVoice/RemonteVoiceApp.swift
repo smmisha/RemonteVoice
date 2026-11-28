@@ -7,6 +7,7 @@ struct RemonteVoiceApp: App {
     var body: some Scene {
         WindowGroup {
             ContentView(model: model)
+                .preferredColorScheme(.dark)
                 .onOpenURL { model.acceptPairingLink($0) }
         }
     }

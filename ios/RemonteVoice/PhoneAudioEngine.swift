@@ -2,6 +2,8 @@ import AVFAudio
 import Foundation
 
 final class PhoneAudioEngine {
+    var onFatalError: ((String) -> Void)?
+
     private var engine = AVAudioEngine()
     private var player = AVAudioPlayerNode()
     private let targetFormat = AVAudioFormat(
@@ -12,16 +14,24 @@ final class PhoneAudioEngine {
     )!
     private var playerAttached = false
     private var captureInstalled = false
+    private var microphoneHandler: ((Data) -> Void)?
     private var converter: AVAudioConverter?
     private var pendingSamples: [Float] = []
     private var scheduledFrames = 0
     private var playbackGeneration: UInt64 = 0
     private var sessionConfigured = false
+    private var interrupted = false
     private var stopped = false
+    private var observers: [NSObjectProtocol] = []
+    private let eventQueue = DispatchQueue(label: "dev.remontevoice.audio-events")
     private let lock = NSRecursiveLock()
     // Never held across an AVAudioEngine/player call. Completion callbacks do
     // not wait for the configuration lock that native stop may itself await.
     private let playbackCounterLock = NSLock()
+
+    deinit {
+        removeObservers()
+    }
 
     func startPlayback() throws {
         lock.lock()
@@ -32,6 +42,7 @@ final class PhoneAudioEngine {
             // and play-and-record restarts the engine and used to fail with
             // AVAudioEngineGraph error 2003329396 when the microphone was muted.
             try configureSession()
+            installObserversLocked()
             try startEngineIfNeeded()
         } catch {
             stopLocked()
@@ -53,19 +64,7 @@ final class PhoneAudioEngine {
 
         do {
             resetPlaybackLocked()
-            let input = engine.inputNode
-            let sourceFormat = input.outputFormat(forBus: 0)
-            guard sourceFormat.sampleRate > 0,
-                  let converter = AVAudioConverter(from: sourceFormat, to: monoFormat) else {
-                throw PairingError.invalidAudioFrame
-            }
-            self.converter = converter
-            pendingSamples.removeAll(keepingCapacity: true)
-
-            input.installTap(onBus: 0, bufferSize: 480, format: sourceFormat) { [weak self] buffer, _ in
-                self?.convertMicrophoneBuffer(buffer, onFrame: onFrame)
-            }
-            captureInstalled = true
+            try installMicrophoneTapLocked(handler: onFrame)
             try startEngine()
         } catch {
             let startupError = error
@@ -109,6 +108,7 @@ final class PhoneAudioEngine {
         lock.lock()
         defer { lock.unlock() }
         guard !stopped else { throw CancellationError() }
+        if interrupted { return }
 
         let frameCount = payload.count / bytesPerFrame
         guard let buffer = AVAudioPCMBuffer(
@@ -163,7 +163,25 @@ final class PhoneAudioEngine {
         defer { lock.unlock() }
         guard !stopped else { return }
         stopped = true
+        onFatalError = nil
         stopLocked()
+    }
+
+    private func installMicrophoneTapLocked(handler: @escaping (Data) -> Void) throws {
+        let input = engine.inputNode
+        let sourceFormat = input.outputFormat(forBus: 0)
+        guard sourceFormat.sampleRate > 0,
+              let converter = AVAudioConverter(from: sourceFormat, to: monoFormat) else {
+            throw PairingError.invalidAudioFrame
+        }
+        self.microphoneHandler = handler
+        self.converter = converter
+        pendingSamples.removeAll(keepingCapacity: true)
+
+        input.installTap(onBus: 0, bufferSize: 480, format: sourceFormat) { [weak self] buffer, _ in
+            self?.convertMicrophoneBuffer(buffer, onFrame: handler)
+        }
+        captureInstalled = true
     }
 
     private func resetPlaybackLocked() {
@@ -176,6 +194,7 @@ final class PhoneAudioEngine {
     }
 
     private func stopLocked() {
+        removeObservers()
         resetPlaybackLocked()
         removeCaptureLocked()
         if sessionConfigured {
@@ -192,15 +211,22 @@ final class PhoneAudioEngine {
             engine.inputNode.removeTap(onBus: 0)
             captureInstalled = false
         }
+        microphoneHandler = nil
         converter = nil
         pendingSamples.removeAll(keepingCapacity: false)
     }
 
-    /// Builds a new engine and player after a failed restart. Recreating the
-    /// graph is cheaper than debugging a wedged one, and playback resumes.
+    /// Builds a new engine and player after a failed restart or hardware route change.
+    /// Reattaches the microphone tap if capture was active.
     private func recoverPlaybackLocked() throws {
-        engine.stop()
-        player.stop()
+        let activeMicHandler = captureInstalled ? microphoneHandler : nil
+        resetPlaybackLocked()
+        if captureInstalled {
+            engine.inputNode.removeTap(onBus: 0)
+            captureInstalled = false
+            converter = nil
+            pendingSamples.removeAll(keepingCapacity: false)
+        }
         if playerAttached {
             engine.detach(player)
             playerAttached = false
@@ -208,6 +234,9 @@ final class PhoneAudioEngine {
         engine = AVAudioEngine()
         player = AVAudioPlayerNode()
         try configureSession()
+        if let activeMicHandler {
+            try installMicrophoneTapLocked(handler: activeMicHandler)
+        }
         try startEngineIfNeeded()
     }
 
@@ -219,7 +248,11 @@ final class PhoneAudioEngine {
         let session = AVAudioSession.sharedInstance()
         sessionConfigured = true
         try session.setPreferredSampleRate(48_000)
-        try session.setCategory(.playAndRecord, mode: .default, options: [.defaultToSpeaker])
+        try session.setCategory(
+            .playAndRecord,
+            mode: .default,
+            options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]
+        )
         try session.setActive(true)
     }
 
@@ -241,6 +274,104 @@ final class PhoneAudioEngine {
             try startEngine()
         } else if playerAttached, !player.isPlaying {
             player.play()
+        }
+    }
+
+    private func installObserversLocked() {
+        guard observers.isEmpty else { return }
+        let center = NotificationCenter.default
+        let interrupt = center.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: nil
+        ) { [weak self] notification in
+            let typeRaw = notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt
+            let optionsRaw = notification.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
+            self?.eventQueue.async {
+                self?.handleInterruption(typeRaw: typeRaw, optionsRaw: optionsRaw)
+            }
+        }
+        let configChange = center.addObserver(
+            forName: .AVAudioEngineConfigurationChange,
+            object: nil,
+            queue: nil
+        ) { [weak self] notification in
+            let sender = notification.object as AnyObject?
+            self?.eventQueue.async {
+                self?.handleConfigurationChange(sender: sender)
+            }
+        }
+        observers = [interrupt, configChange]
+    }
+
+    private func removeObservers() {
+        let active = observers
+        observers.removeAll()
+        for token in active {
+            NotificationCenter.default.removeObserver(token)
+        }
+    }
+
+    private func handleInterruption(typeRaw: UInt?, optionsRaw: UInt) {
+        guard let typeRaw,
+              let type = AVAudioSession.InterruptionType(rawValue: typeRaw) else {
+            return
+        }
+        var fatalCallback: ((String) -> Void)?
+        lock.lock()
+        guard !stopped, sessionConfigured else {
+            lock.unlock()
+            return
+        }
+        switch type {
+        case .began:
+            interrupted = true
+            playbackCounterLock.lock()
+            playbackGeneration &+= 1
+            scheduledFrames = 0
+            playbackCounterLock.unlock()
+            engine.pause()
+            player.pause()
+        case .ended:
+            interrupted = false
+            let options = AVAudioSession.InterruptionOptions(rawValue: optionsRaw)
+            if options.contains(.shouldResume) {
+                do {
+                    try recoverPlaybackLocked()
+                } catch {
+                    fatalCallback = onFatalError
+                    onFatalError = nil
+                    stopped = true
+                    stopLocked()
+                }
+            }
+        @unknown default:
+            break
+        }
+        lock.unlock()
+        if let fatalCallback {
+            fatalCallback(PhoneAudioError.playbackRecoveryFailed.localizedDescription)
+        }
+    }
+
+    private func handleConfigurationChange(sender: AnyObject?) {
+        var fatalCallback: ((String) -> Void)?
+        lock.lock()
+        guard !stopped, sessionConfigured, !interrupted, sender === engine else {
+            lock.unlock()
+            return
+        }
+        do {
+            try recoverPlaybackLocked()
+        } catch {
+            fatalCallback = onFatalError
+            onFatalError = nil
+            stopped = true
+            stopLocked()
+        }
+        lock.unlock()
+        if let fatalCallback {
+            fatalCallback(PhoneAudioError.playbackRecoveryFailed.localizedDescription)
         }
     }
 

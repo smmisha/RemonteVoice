@@ -29,6 +29,10 @@ enum CredentialStore {
         }
     }
 
+    static func remove(for fingerprint: String) {
+        SecItemDelete(baseQuery(for: fingerprint) as CFDictionary)
+    }
+
     private static func baseQuery(for fingerprint: String) -> [String: Any] {
         [
             kSecClass as String: kSecClassGenericPassword,

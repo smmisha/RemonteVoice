@@ -1,5 +1,5 @@
 {
-  "observed_at_utc": "2026-11-12T15:59:44.225093+00:00",
+  "observed_at_utc": "2026-11-28T22:03:10.185757+00:00",
   "proof_level": "source-inspection-only",
   "swift": null,
   "swiftc": null,
@@ -20,12 +20,15 @@
     "tap_never_waits_for_native_configuration_lock": true,
     "playback_completion_has_separate_counter_lock": true,
     "stale_pcm_dropped_before_dispatch_and_checked_again_at_send": true,
+    "all_swift_files_utf8_without_bom_or_mojibake": true,
+    "plist_valid_and_russian_permissions": true,
+    "brand_icon_and_palette_aligned": true,
     "standalone_probe_delimiters_and_29_cases": true
   },
   "sources": {
     "ios/RemonteVoice/PairingInfo.swift": "5cbacdcc6e0e3a16c35e720fe6ea742883740c58b166e5659e4a1df7735a6338",
-    "ios/RemonteVoice/BridgeClient.swift": "33e880f51cdede0b7ce5d202a4de395238576b07213b5b96eaca323cb3f3d91a",
-    "ios/RemonteVoice/BridgeModel.swift": "661925a8a30da7c2b32d4f1cc23f6df7c9e2f700e4effb7a924a22b702d57c71",
-    "ios/RemonteVoice/PhoneAudioEngine.swift": "5189610b01f49282f801a2df7c6333eee107cde6280b26a026f5e5e4ae0db008"
+    "ios/RemonteVoice/BridgeClient.swift": "fce7a0816fd83a959556065e70bfdcb2c28cfbdc84f88bea1138ef5b6cde431b",
+    "ios/RemonteVoice/BridgeModel.swift": "a20da52280f605c172f12ab0762e54fac058169693371752e81c46e8a60719f2",
+    "ios/RemonteVoice/PhoneAudioEngine.swift": "6c21bf3db9caac5b32e137df9bf2b5c14465e847e94c3113aa99c46e28ca85a7"
   }
 }

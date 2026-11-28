@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import plistlib
 import re
+import struct
 import shutil
 import sys
 from datetime import datetime, timezone
@@ -14,7 +16,19 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "ios" / "RemonteVoice"
 NAMES = ("PairingInfo", "BridgeClient", "BridgeModel", "PhoneAudioEngine")
+ALL_SWIFT = (
+    "RemonteVoiceApp",
+    "ContentView",
+    "LinkScanner",
+    "PairingInfo",
+    "CredentialStore",
+    "SavedLaptop",
+    "BridgeClient",
+    "BridgeModel",
+    "PhoneAudioEngine",
+)
 sources = {name: (SOURCE / f"{name}.swift").read_text(encoding="utf-8") for name in NAMES}
+all_sources = {name: (SOURCE / f"{name}.swift").read_text(encoding="utf-8") for name in ALL_SWIFT}
 
 
 def balanced_delimiters(source: str) -> bool:
@@ -130,7 +144,7 @@ checks = {
         "static func requestMicrophonePermission() async -> Bool" in audio
         and "func startMicrophone(onFrame: @escaping (Data) -> Void) throws" in audio
         and "let startupError = error" in audio
-        and "try returnToPlaybackLocked()" in audio
+        and "try recoverPlaybackLocked()" in audio
         and "throw PhoneAudioError.playbackRecoveryFailed" in audio
         and "guard !stopped, captureInstalled, let converter" in audio
     ),
@@ -149,6 +163,37 @@ checks = {
         and "!captureEnabled || ProcessInfo.processInfo.systemUptime - current.queuedAt > Self.maximumAge" in client
     ),
 }
+raw_swift_bytes = {name: (SOURCE / f"{name}.swift").read_bytes() for name in ALL_SWIFT}
+mojibake_markers = ("Рќ", "Рџ", "РЎ", "Рђ", "в†", "вЂ")
+checks["all_swift_files_utf8_without_bom_or_mojibake"] = all(
+    not raw.startswith(b"\xef\xbb\xbf")
+    and not any(marker in all_sources[name] for marker in mojibake_markers)
+    and balanced_delimiters(all_sources[name])
+    for name, raw in raw_swift_bytes.items()
+)
+plist_data = plistlib.loads((SOURCE / "Info.plist").read_bytes())
+checks["plist_valid_and_russian_permissions"] = (
+    all(
+        isinstance(plist_data.get(key), str) and re.search(r"[А-Яа-яЁё]", plist_data[key])
+        for key in ("NSCameraUsageDescription", "NSLocalNetworkUsageDescription", "NSMicrophoneUsageDescription")
+    )
+    and "_remontevoice._tcp" in (plist_data.get("NSBonjourServices") or [])
+)
+icon_bytes = (SOURCE / "Assets.xcassets" / "AppIcon.appiconset" / "AppIcon-1024.png").read_bytes()
+icon_ihdr_pos = icon_bytes.find(b"IHDR")
+icon_w, icon_h = (
+    struct.unpack(">II", icon_bytes[icon_ihdr_pos + 4 : icon_ihdr_pos + 12])
+    if icon_bytes.startswith(b"\x89PNG\r\n\x1a\n") and icon_ihdr_pos >= 8
+    else (0, 0)
+)
+content_source = all_sources["ContentView"]
+checks["brand_icon_and_palette_aligned"] = (
+    icon_w == 1024
+    and icon_h == 1024
+    and ".systemGroupedBackground" not in content_source
+    and "16 / 255" in content_source
+    and "128 / 255" in content_source
+)
 probe = ROOT / "ios" / "tests" / "PairingInfoProbe.swift"
 probe_text = probe.read_text(encoding="utf-8")
 checks["standalone_probe_delimiters_and_29_cases"] = (

@@ -6,6 +6,8 @@ import Security
 final class BridgeClient {
     var onConnected: (@MainActor (String, String?) -> Void)?
     var onMicrophoneState: (@MainActor (Bool) -> Void)?
+    var onScreenOffer: (@MainActor (Int64, String) -> Void)?
+    var onScreenError: (@MainActor (Int64, String) -> Void)?
     var onCloseCode: (@MainActor (Int) -> Void)?
     var onDisconnected: (@MainActor (String?) -> Void)?
 
@@ -20,10 +22,14 @@ final class BridgeClient {
     private var pingTask: Task<Void, Never>?
     private var connectTimeoutTask: Task<Void, Never>?
     private var microphoneTimeoutTask: Task<Void, Never>?
+    private var screenTimeoutTask: Task<Void, Never>?
     private var pendingMicrophone: MicrophoneRequest?
     private var connectStarted = false
     private var terminal = false
     private var isConnected = false
+    private var detailScreenSupported = false
+    private var screenRequestEpoch: Int64 = 0
+    private var screenPending = false
     private var microphoneEnabled = false
     private var changingMicrophone = false
     private var recordedCloseCode: Int?
@@ -76,6 +82,7 @@ final class BridgeClient {
                 "type": "auth",
                 "credential": credential,
                 "audio_ready": true,
+                "screen_detail": true,
                 "device_id": deviceID,
                 "device_name": deviceName,
             ])))
@@ -94,6 +101,7 @@ final class BridgeClient {
                     }
                     let hostName = control["host_name"] as? String
                     let audioReadyRequested = (control["audio_ready"] as? Bool) == true
+                    detailScreenSupported = (control["screen_detail"] as? Bool) == true
                     try CredentialStore.save(token, for: pairing.fingerprint)
                     try checkCurrent(socket)
                     audio.onFatalError = { [weak self] reason in
@@ -182,6 +190,31 @@ final class BridgeClient {
         writer?.sendControl(jsonString(["type": "forget_me"]))
     }
 
+    func requestScreen() -> Int64? {
+        guard isConnected, !terminal, let writer, !screenPending else { return nil }
+        screenRequestEpoch &+= 1
+        let reqID = screenRequestEpoch
+        screenPending = true
+        screenTimeoutTask?.cancel()
+        screenTimeoutTask = Task { [weak self] in
+            do { try await Task.sleep(nanoseconds: 8_000_000_000) } catch { return }
+            guard let self, !Task.isCancelled, self.screenPending, self.screenRequestEpoch == reqID,
+                  self.isConnected, !self.terminal else { return }
+            self.screenPending = false
+            self.screenTimeoutTask = nil
+            self.onScreenError?(reqID, "Ноутбук не ответил на запрос экрана. Попробуйте снова.")
+        }
+        var payload: [String: Any] = [
+            "type": "screen_request",
+            "request_id": String(reqID),
+        ]
+        if detailScreenSupported {
+            payload["profile"] = "detail"
+        }
+        writer.sendControl(jsonString(payload), discardPendingAudio: false)
+        return reqID
+    }
+
     func disconnect() {
         if let socket, socket.closeCode == .invalid {
             socket.cancel(with: .normalClosure, reason: nil)
@@ -240,14 +273,51 @@ final class BridgeClient {
                     }
                     try audio.playSystemFrame(data.dropFirst())
                 case .string(let text):
-                    guard let control = decodeControl(text) else { continue }
-                    if control["type"] as? String == "mic_state",
-                       let enabled = control["enabled"] as? Bool,
-                       let pending = pendingMicrophone, pending.enabled == enabled {
-                        pendingMicrophone = nil
-                        microphoneTimeoutTask?.cancel()
-                        microphoneTimeoutTask = nil
-                        pending.continuation.resume()
+                    guard let control = decodeControl(text),
+                          let type = control["type"] as? String else { continue }
+                    switch type {
+                    case "mic_state":
+                        if let enabled = control["enabled"] as? Bool,
+                           let pending = pendingMicrophone, pending.enabled == enabled {
+                            pendingMicrophone = nil
+                            microphoneTimeoutTask?.cancel()
+                            microphoneTimeoutTask = nil
+                            pending.continuation.resume()
+                        }
+                    case "screen_offer":
+                        if screenPending,
+                           let requestID = control["request_id"] as? String,
+                           requestID == String(screenRequestEpoch) {
+                            let req = screenRequestEpoch
+                            screenPending = false
+                            screenTimeoutTask?.cancel()
+                            screenTimeoutTask = nil
+                            if let ticket = control["ticket"] as? String,
+                               ScreenClient.isValidTicket(ticket) {
+                                onScreenOffer?(req, ticket)
+                            } else {
+                                onScreenError?(req, ScreenClient.errorMessage(for: "invalid_request"))
+                            }
+                        }
+                    case "screen_error":
+                        if screenPending,
+                           let requestID = control["request_id"] as? String,
+                           requestID == String(screenRequestEpoch) {
+                            let req = screenRequestEpoch
+                            screenPending = false
+                            screenTimeoutTask?.cancel()
+                            screenTimeoutTask = nil
+                            let code = control["message"] as? String ?? ""
+                            onScreenError?(req, ScreenClient.errorMessage(for: code))
+                        }
+                    case "forgotten":
+                        finishTerminal(
+                            message: BridgeCloseCodes.message(for: BridgeCloseCodes.deviceRemoved),
+                            closeCode: BridgeCloseCodes.deviceRemoved
+                        )
+                        return
+                    default:
+                        continue
                     }
                 @unknown default:
                     continue
@@ -338,12 +408,16 @@ final class BridgeClient {
         guard !terminal else { return }
         terminal = true
         isConnected = false
+        detailScreenSupported = false
+        screenPending = false
         microphoneEnabled = false
         changingMicrophone = false
         connectTimeoutTask?.cancel()
         connectTimeoutTask = nil
         microphoneTimeoutTask?.cancel()
         microphoneTimeoutTask = nil
+        screenTimeoutTask?.cancel()
+        screenTimeoutTask = nil
         pingTask?.cancel()
         pingTask = nil
         receiveTask?.cancel()
@@ -366,6 +440,8 @@ final class BridgeClient {
         let disconnectedCallback = onDisconnected
         onConnected = nil
         onMicrophoneState = nil
+        onScreenOffer = nil
+        onScreenError = nil
         onCloseCode = nil
         onDisconnected = nil
         microphoneCallback?(false)
@@ -396,11 +472,12 @@ final class BoundedSocketWriter {
     }
 
     private static let maximumPendingFrames = 6
+    private static let maximumPendingControls = 4
     private static let maximumAge: TimeInterval = 0.5
     private let lock = NSLock()
     private var socket: URLSessionWebSocketTask?
     private var frames: [Pending] = []
-    private var control: Pending?
+    private var pendingControls: [Pending] = []
     private var inFlight: Pending?
     private var captureEnabled = false
     private var closed = false
@@ -443,13 +520,15 @@ final class BoundedSocketWriter {
         if let next { send(next) }
     }
 
-    func sendControl(_ text: String) {
+    func sendControl(_ text: String, discardPendingAudio: Bool = true) {
         guard text.utf8.count <= 1024 else { fail(); return }
         lock.lock()
         guard !closed else { lock.unlock(); return }
-        guard control == nil else { lock.unlock(); fail(); return }
-        frames.removeAll(keepingCapacity: false)
-        control = Pending(message: .string(text), queuedAt: ProcessInfo.processInfo.systemUptime)
+        guard pendingControls.count < Self.maximumPendingControls else { lock.unlock(); fail(); return }
+        if discardPendingAudio {
+            frames.removeAll(keepingCapacity: false)
+        }
+        pendingControls.append(Pending(message: .string(text), queuedAt: ProcessInfo.processInfo.systemUptime))
         let next = takeNextLocked()
         lock.unlock()
         if let next { send(next) }
@@ -458,9 +537,8 @@ final class BoundedSocketWriter {
     private func takeNextLocked() -> Pending? {
         guard !closed, inFlight == nil else { return nil }
         discardStaleFramesLocked(now: ProcessInfo.processInfo.systemUptime)
-        if let control {
-            self.control = nil
-            inFlight = control
+        if !pendingControls.isEmpty {
+            inFlight = pendingControls.removeFirst()
         } else if !frames.isEmpty {
             inFlight = frames.removeFirst()
         }
@@ -517,7 +595,7 @@ final class BoundedSocketWriter {
     private func checkDeadline() {
         lock.lock()
         discardStaleFramesLocked(now: ProcessInfo.processInfo.systemUptime)
-        let oldest = [inFlight?.queuedAt, control?.queuedAt, frames.first?.queuedAt].compactMap { $0 }.min()
+        let oldest = [inFlight?.queuedAt, pendingControls.first?.queuedAt, frames.first?.queuedAt].compactMap { $0 }.min()
         let expired = !closed && oldest.map {
             ProcessInfo.processInfo.systemUptime - $0 > Self.maximumAge
         } == true
@@ -539,7 +617,7 @@ final class BoundedSocketWriter {
         closed = true
         captureEnabled = false
         frames.removeAll(keepingCapacity: false)
-        control = nil
+        pendingControls.removeAll(keepingCapacity: false)
         inFlight = nil
         let socket = self.socket
         self.socket = nil

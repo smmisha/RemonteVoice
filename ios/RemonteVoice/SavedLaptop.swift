@@ -7,6 +7,42 @@ struct SavedLaptop: Codable, Equatable, Identifiable {
     var port: Int
     var lastIP: String
     var lastConnectedAt: TimeInterval
+    var standbyEnabled: Bool = false
+
+    enum CodingKeys: String, CodingKey {
+        case fingerprint
+        case name
+        case port
+        case lastIP
+        case lastConnectedAt
+        case standbyEnabled
+    }
+
+    init(
+        fingerprint: String,
+        name: String,
+        port: Int,
+        lastIP: String,
+        lastConnectedAt: TimeInterval,
+        standbyEnabled: Bool = false
+    ) {
+        self.fingerprint = fingerprint
+        self.name = name
+        self.port = port
+        self.lastIP = lastIP
+        self.lastConnectedAt = lastConnectedAt
+        self.standbyEnabled = standbyEnabled
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        fingerprint = try container.decode(String.self, forKey: .fingerprint)
+        name = try container.decode(String.self, forKey: .name)
+        port = try container.decode(Int.self, forKey: .port)
+        lastIP = try container.decode(String.self, forKey: .lastIP)
+        lastConnectedAt = try container.decode(TimeInterval.self, forKey: .lastConnectedAt)
+        standbyEnabled = try container.decodeIfPresent(Bool.self, forKey: .standbyEnabled) ?? false
+    }
 
     var id: String { fingerprint }
 
@@ -44,20 +80,36 @@ enum SavedLaptopStore {
     ) -> [SavedLaptop] {
         let normalizedFingerprint = fingerprint.uppercased()
         var list = load()
-        let existingName = list.first(where: { $0.fingerprint == normalizedFingerprint })?.name
+        let existing = list.first(where: { $0.fingerprint == normalizedFingerprint })
         let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let resolvedName = trimmed.isEmpty ? (existingName ?? "Ноутбук") : String(trimmed.prefix(64))
+        let resolvedName = trimmed.isEmpty ? (existing?.name ?? "Ноутбук") : String(trimmed.prefix(64))
         list.removeAll { $0.fingerprint == normalizedFingerprint }
         let entry = SavedLaptop(
             fingerprint: normalizedFingerprint,
             name: resolvedName,
             port: port,
             lastIP: host,
-            lastConnectedAt: now
+            lastConnectedAt: now,
+            standbyEnabled: existing?.standbyEnabled ?? false
         )
         list.insert(entry, at: 0)
         if list.count > maxLaptops {
             list = Array(list.prefix(maxLaptops))
+        }
+        save(list)
+        return list
+    }
+
+    @discardableResult
+    static func setStandby(fingerprint: String, enabled: Bool) -> [SavedLaptop] {
+        let normalized = fingerprint.uppercased()
+        var list = load()
+        for index in list.indices {
+            if list[index].fingerprint == normalized {
+                list[index].standbyEnabled = enabled
+            } else if enabled {
+                list[index].standbyEnabled = false
+            }
         }
         save(list)
         return list

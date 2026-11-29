@@ -1,5 +1,6 @@
 import Foundation
 import SwiftUI
+import UIKit
 
 @MainActor
 final class BridgeModel: ObservableObject {
@@ -10,10 +11,20 @@ final class BridgeModel: ObservableObject {
     @Published private(set) var isConnecting = false
     @Published private(set) var microphoneEnabled = false
     @Published private(set) var isChangingMicrophone = false
+    @Published private(set) var isScreenPreviewActive = false
+    @Published private(set) var isScreenLoading = false
+    @Published private(set) var screenImage: UIImage?
+    @Published private(set) var screenStatusMessage: String?
+    @Published private(set) var isStandbyConnected = false
+    @Published private(set) var standbyLaptopName: String?
     @Published var errorMessage: String?
     @Published var linkInput = ""
 
     private var client: BridgeClient?
+    private var screenClient: ScreenClient?
+    private var activeScreenRequestID: Int64?
+    private let standbyController = StandbyController()
+    private var isSceneActive = true
     private var generation: UInt64 = 0
     private var connectTask: Task<Void, Never>?
     private var microphoneTask: Task<Void, Never>?
@@ -31,12 +42,27 @@ final class BridgeModel: ObservableObject {
 
     init() {
         laptops = SavedLaptopStore.load()
+        syncStandbyState()
+    }
+
+    func handleScenePhaseChange(_ phase: ScenePhase) {
+        let active = (phase == .active)
+        guard active != isSceneActive else {
+            syncStandbyState()
+            return
+        }
+        isSceneActive = active
+        if !active, isScreenPreviewActive {
+            stopScreenPreview()
+        }
+        syncStandbyState()
     }
 
     func acceptPairingLink(_ url: URL) {
         do {
             let pairing = try PairingInfo.parse(pairingLink: url)
             disconnect()
+            standbyController.stop()
             linkInput = ""
             errorMessage = nil
             audioPreparingAttempt = 0
@@ -72,9 +98,11 @@ final class BridgeModel: ObservableObject {
         guard CredentialStore.load(for: laptop.fingerprint) != nil else {
             laptops = SavedLaptopStore.remove(fingerprint: laptop.fingerprint)
             errorMessage = "Ключ этого ноутбука не найден. Отсканируйте новый QR-код."
+            syncStandbyState()
             return
         }
         disconnect()
+        standbyController.stop()
         generation &+= 1
         let resolveGeneration = generation
         userDisconnected = false
@@ -101,6 +129,47 @@ final class BridgeModel: ObservableObject {
         }
     }
 
+    func setStandbyEnabled(for laptop: SavedLaptop, enabled: Bool) {
+        if enabled, CredentialStore.load(for: laptop.fingerprint) == nil {
+            laptops = SavedLaptopStore.remove(fingerprint: laptop.fingerprint)
+            errorMessage = "Ключ этого ноутбука не найден. Отсканируйте новый QR-код."
+            syncStandbyState()
+            return
+        }
+        errorMessage = nil
+        laptops = SavedLaptopStore.setStandby(fingerprint: laptop.fingerprint, enabled: enabled)
+        syncStandbyState()
+    }
+
+    func toggleScreenPreview() {
+        if isScreenPreviewActive {
+            stopScreenPreview()
+            return
+        }
+        guard isConnected, let client, isSceneActive else { return }
+        stopScreenPreview()
+        isScreenPreviewActive = true
+        isScreenLoading = true
+        screenStatusMessage = "Запрос экрана ноутбука…"
+        screenImage = nil
+        guard let reqID = client.requestScreen() else {
+            stopScreenPreview(message: "Не удалось запросить экран ноутбука.")
+            return
+        }
+        activeScreenRequestID = reqID
+    }
+
+    func stopScreenPreview(message: String? = nil) {
+        activeScreenRequestID = nil
+        let previousScreen = screenClient
+        screenClient = nil
+        previousScreen?.close()
+        isScreenPreviewActive = false
+        isScreenLoading = false
+        screenImage = nil
+        screenStatusMessage = message
+    }
+
     func removeLaptop(_ laptop: SavedLaptop) {
         if activeFingerprint == laptop.fingerprint && (isConnected || isConnecting) {
             client?.forgetDevice()
@@ -112,6 +181,7 @@ final class BridgeModel: ObservableObject {
         if !isConnected && !isConnecting {
             status = "Ноутбук удалён из сохранённых"
         }
+        syncStandbyState()
     }
 
     func disconnect() {
@@ -119,6 +189,7 @@ final class BridgeModel: ObservableObject {
         generation &+= 1
         userDisconnected = true
         pendingPreparingRetry = false
+        stopScreenPreview()
         resolveTask?.cancel()
         resolveTask = nil
         addressResolver.cancel()
@@ -140,6 +211,7 @@ final class BridgeModel: ObservableObject {
         isChangingMicrophone = false
         activeHostLabel = nil
         status = "Отключено · микрофон выключен"
+        syncStandbyState()
     }
 
     func setMicrophoneEnabled(_ enabled: Bool) {
@@ -174,6 +246,9 @@ final class BridgeModel: ObservableObject {
         displayName: String,
         incrementGeneration: Bool = true
     ) {
+        standbyController.stop()
+        isStandbyConnected = false
+        standbyLaptopName = nil
         if incrementGeneration {
             generation &+= 1
         }
@@ -224,6 +299,38 @@ final class BridgeModel: ObservableObject {
             guard let self, let client, self.isCurrent(client, currentGeneration) else { return }
             self.microphoneEnabled = enabled
             // Only the matching operation completion clears the switching state.
+        }
+
+        client.onScreenOffer = { [weak self, weak client] reqID, ticket in
+            guard let self, let client, self.isCurrent(client, currentGeneration) else { return }
+            guard self.isScreenPreviewActive,
+                  self.activeScreenRequestID == reqID,
+                  self.isSceneActive,
+                  let activePairing = self.activePairing else {
+                return
+            }
+            let nextScreen = ScreenClient(
+                pairing: activePairing,
+                ticket: ticket,
+                onFrame: { [weak self] image in
+                    guard let self, self.isScreenPreviewActive, self.screenClient != nil else { return }
+                    self.isScreenLoading = false
+                    self.screenStatusMessage = nil
+                    self.screenImage = image
+                },
+                onClosed: { [weak self] message in
+                    guard let self else { return }
+                    self.stopScreenPreview(message: message)
+                }
+            )
+            self.screenClient = nextScreen
+            nextScreen.start()
+        }
+
+        client.onScreenError = { [weak self, weak client] reqID, message in
+            guard let self, let client, self.isCurrent(client, currentGeneration) else { return }
+            guard self.activeScreenRequestID == reqID else { return }
+            self.stopScreenPreview(message: message)
         }
 
         client.onCloseCode = { [weak self, weak client] code in
@@ -279,6 +386,7 @@ final class BridgeModel: ObservableObject {
         generation &+= 1
         let nextGeneration = generation
         pendingPreparingRetry = false
+        stopScreenPreview()
         self.client = nil
         connectTask?.cancel()
         connectTask = nil
@@ -317,6 +425,81 @@ final class BridgeModel: ObservableObject {
             ? "Не удалось подключиться"
             : "Соединение закрыто · микрофон выключен"
         errorMessage = message
+        syncStandbyState()
+    }
+
+    private func syncStandbyState() {
+        let targetLaptop = laptops.first(where: { $0.standbyEnabled })
+        let shouldRun = isSceneActive
+            && !isConnected
+            && !isConnecting
+            && client == nil
+            && resolveTask == nil
+            && retryTask == nil
+            && targetLaptop != nil
+
+        if !shouldRun {
+            isStandbyConnected = false
+            standbyLaptopName = nil
+        }
+
+        standbyController.update(
+            targetLaptop: targetLaptop,
+            shouldRun: shouldRun,
+            credentialProvider: { CredentialStore.load(for: $0) },
+            deviceID: InstallationIdentity.deviceID(),
+            deviceName: InstallationIdentity.deviceName(),
+            onAuthenticated: { [weak self] laptop, hostName in
+                guard let self else { return }
+                self.isStandbyConnected = true
+                self.standbyLaptopName = hostName
+                if !self.isConnected && !self.isConnecting {
+                    self.status = "Ожидание подключения от «\(hostName)»"
+                }
+            },
+            onDisconnectedRetry: { [weak self] laptop in
+                guard let self else { return }
+                self.isStandbyConnected = false
+                self.standbyLaptopName = nil
+                if !self.isConnected && !self.isConnecting && laptop.standbyEnabled {
+                    self.status = "Ожидание ноутбука «\(laptop.name)» в сети…"
+                }
+            },
+            onStartSession: { [weak self] laptop in
+                guard let self else { return }
+                self.isStandbyConnected = false
+                self.standbyLaptopName = nil
+                guard !self.isConnected, !self.isConnecting else { return }
+                self.errorMessage = nil
+                self.userDisconnected = false
+                self.audioPreparingAttempt = 0
+                self.pendingPreparingRetry = false
+                self.startConnection(with: laptop.pairingInfo(), displayName: laptop.name)
+            },
+            onForgotten: { [weak self] laptop, message in
+                guard let self else { return }
+                self.isStandbyConnected = false
+                self.standbyLaptopName = nil
+                CredentialStore.remove(for: laptop.fingerprint)
+                self.laptops = SavedLaptopStore.remove(fingerprint: laptop.fingerprint)
+                self.errorMessage = message
+                if !self.isConnected && !self.isConnecting {
+                    self.status = "Готов к подключению"
+                }
+            },
+            onFatalStop: { [weak self] laptop, code, message in
+                guard let self else { return }
+                self.isStandbyConnected = false
+                self.standbyLaptopName = nil
+                if code == 4001 {
+                    self.laptops = SavedLaptopStore.setStandby(fingerprint: laptop.fingerprint, enabled: false)
+                }
+                self.errorMessage = message
+                if !self.isConnected && !self.isConnecting {
+                    self.status = "Готов к подключению"
+                }
+            }
+        )
     }
 
     private func isCurrent(_ candidate: BridgeClient, _ candidateGeneration: UInt64) -> Bool {

@@ -23,6 +23,8 @@ ALL_SWIFT = (
     "PairingInfo",
     "CredentialStore",
     "SavedLaptop",
+    "ScreenClient",
+    "StandbyClient",
     "BridgeClient",
     "BridgeModel",
     "PhoneAudioEngine",

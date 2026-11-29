@@ -81,8 +81,7 @@ enum SavedLaptopStore {
         let normalizedFingerprint = fingerprint.uppercased()
         var list = load()
         let existing = list.first(where: { $0.fingerprint == normalizedFingerprint })
-        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let resolvedName = trimmed.isEmpty ? (existing?.name ?? "Ноутбук") : String(trimmed.prefix(64))
+        let resolvedName = pickDisplayName(incoming: name, existing: existing?.name)
         list.removeAll { $0.fingerprint == normalizedFingerprint }
         let entry = SavedLaptop(
             fingerprint: normalizedFingerprint,
@@ -98,6 +97,47 @@ enum SavedLaptopStore {
         }
         save(list)
         return list
+    }
+
+    @discardableResult
+    static func updateHostInfo(
+        fingerprint: String,
+        host: String? = nil,
+        name: String? = nil
+    ) -> [SavedLaptop] {
+        let normalized = fingerprint.uppercased()
+        var list = load()
+        guard let index = list.firstIndex(where: { $0.fingerprint == normalized }) else {
+            return list
+        }
+        if let host, !host.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            list[index].lastIP = host.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let updatedName = pickDisplayName(incoming: name, existing: list[index].name)
+        if updatedName != list[index].name {
+            list[index].name = updatedName
+        }
+        save(list)
+        return list
+    }
+
+    private static func pickDisplayName(incoming: String?, existing: String?) -> String {
+        let generic = Set(["", "Ноутбук", "ПК", "Компьютер"])
+        let cleanIncoming = incoming?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !cleanIncoming.isEmpty && !generic.contains(cleanIncoming) {
+            return String(cleanIncoming.prefix(64))
+        }
+        let cleanExisting = existing?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !cleanExisting.isEmpty && !generic.contains(cleanExisting) {
+            return String(cleanExisting.prefix(64))
+        }
+        if !cleanIncoming.isEmpty {
+            return String(cleanIncoming.prefix(64))
+        }
+        if !cleanExisting.isEmpty {
+            return String(cleanExisting.prefix(64))
+        }
+        return "ПК"
     }
 
     @discardableResult
@@ -139,7 +179,7 @@ enum SavedLaptopStore {
         let migrated = [
             SavedLaptop(
                 fingerprint: normalized,
-                name: "Ноутбук",
+                name: pickDisplayName(incoming: legacy.hostName, existing: nil),
                 port: legacy.port,
                 lastIP: legacy.host,
                 lastConnectedAt: 0
@@ -170,13 +210,94 @@ enum InstallationIdentity {
         let scalars = raw.unicodeScalars.filter { scalar in
             !CharacterSet.controlCharacters.contains(scalar)
         }
-        let cleaned = String(String.UnicodeScalarView(scalars))
+        let customName = String(String.UnicodeScalarView(scalars))
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        if cleaned.isEmpty {
-            return "iPhone"
+        let modelName = readableAppleModel()
+        let isGenericSystemName = customName.isEmpty
+            || customName.caseInsensitiveCompare("iPhone") == .orderedSame
+            || customName.caseInsensitiveCompare("iPad") == .orderedSame
+            || customName.caseInsensitiveCompare("iPod touch") == .orderedSame
+
+        let chosen: String
+        if isGenericSystemName {
+            chosen = modelName
+        } else if customName.localizedCaseInsensitiveContains(modelName) {
+            chosen = customName
+        } else if modelName != "iPhone" && modelName != "iPad" {
+            chosen = "\(modelName) · \(customName)"
+        } else {
+            chosen = customName
         }
-        return String(cleaned.prefix(64))
+
+        let trimmed = chosen.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "iPhone" : String(trimmed.prefix(64))
     }
+
+    private static func readableAppleModel() -> String {
+        var systemInfo = utsname()
+        uname(&systemInfo)
+        let bytes = Mirror(reflecting: systemInfo.machine).children.compactMap { child -> UInt8? in
+            guard let value = child.value as? Int8, value != 0 else { return nil }
+            return UInt8(bitPattern: value)
+        }
+        let identifier = String(bytes: bytes, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if let known = appleModelMap[identifier] {
+            return known
+        }
+        if identifier == "arm64" || identifier == "x86_64" || identifier == "i386" {
+            return "iPhone Simulator"
+        }
+        if !identifier.isEmpty {
+            return identifier
+        }
+        return "iPhone"
+    }
+
+    private static let appleModelMap: [String: String] = [
+        "iPhone10,1": "iPhone 8", "iPhone10,4": "iPhone 8",
+        "iPhone10,2": "iPhone 8 Plus", "iPhone10,5": "iPhone 8 Plus",
+        "iPhone10,3": "iPhone X", "iPhone10,6": "iPhone X",
+        "iPhone11,2": "iPhone XS",
+        "iPhone11,4": "iPhone XS Max", "iPhone11,6": "iPhone XS Max",
+        "iPhone11,8": "iPhone XR",
+        "iPhone12,1": "iPhone 11",
+        "iPhone12,3": "iPhone 11 Pro",
+        "iPhone12,5": "iPhone 11 Pro Max",
+        "iPhone12,8": "iPhone SE (2nd gen)",
+        "iPhone13,1": "iPhone 12 mini",
+        "iPhone13,2": "iPhone 12",
+        "iPhone13,3": "iPhone 12 Pro",
+        "iPhone13,4": "iPhone 12 Pro Max",
+        "iPhone14,4": "iPhone 13 mini",
+        "iPhone14,5": "iPhone 13",
+        "iPhone14,2": "iPhone 13 Pro",
+        "iPhone14,3": "iPhone 13 Pro Max",
+        "iPhone14,6": "iPhone SE (3rd gen)",
+        "iPhone14,7": "iPhone 14",
+        "iPhone14,8": "iPhone 14 Plus",
+        "iPhone15,2": "iPhone 14 Pro",
+        "iPhone15,3": "iPhone 14 Pro Max",
+        "iPhone15,4": "iPhone 15",
+        "iPhone15,5": "iPhone 15 Plus",
+        "iPhone16,1": "iPhone 15 Pro",
+        "iPhone16,2": "iPhone 15 Pro Max",
+        "iPhone17,1": "iPhone 16 Pro",
+        "iPhone17,2": "iPhone 16 Pro Max",
+        "iPhone17,3": "iPhone 16",
+        "iPhone17,4": "iPhone 16 Plus",
+        "iPhone17,5": "iPhone 16e",
+        "iPhone18,1": "iPhone 17 Pro",
+        "iPhone18,2": "iPhone 17 Pro Max",
+        "iPhone18,3": "iPhone 17",
+        "iPhone18,4": "iPhone Air",
+        "iPhone18,5": "iPhone 17e",
+        "iPhone19,1": "iPhone 18",
+        "iPhone19,2": "iPhone 18 Pro",
+        "iPhone19,3": "iPhone 18 Pro Max",
+        "iPhone19,4": "iPhone Duo",
+        "iPhone19,7": "iPhone 18 Pro Max",
+    ]
 
     private static func isValidUUID(_ value: String) -> Bool {
         guard value.count == 36, UUID(uuidString: value) != nil else { return false }

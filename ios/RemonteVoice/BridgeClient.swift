@@ -692,7 +692,7 @@ enum BridgeError: LocalizedError {
         case .connectionClosed:
             return "Соединение уже закрыто."
         case .connectionTimeout:
-            return "Ноутбук не подтвердил подключение. Соединение закрыто."
+            return "ПК не отвечает. Проверьте, что iPhone и ПК в одной сети Wi-Fi и RemonteVoice запущен на ПК."
         case .microphoneSwitchInProgress:
             return "Дождитесь подтверждения переключения микрофона."
         case .microphoneStateTimeout:

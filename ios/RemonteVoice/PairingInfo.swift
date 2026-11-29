@@ -5,6 +5,7 @@ struct PairingInfo: Codable, Equatable {
     let port: Int
     let fingerprint: String
     var pairingPIN: String?
+    var hostName: String? = nil
 
     var webSocketURL: URL? {
         guard Self.isPrivateIPv4(host), (1...65535).contains(port),
@@ -34,11 +35,24 @@ struct PairingInfo: Codable, Equatable {
             throw PairingError.invalidLink
         }
 
+        let rawName = values["name"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let cleanedName: String?
+        if let rawName, !rawName.isEmpty {
+            let filtered = String(String.UnicodeScalarView(
+                rawName.unicodeScalars.filter { !CharacterSet.controlCharacters.contains($0) }
+            )).trimmingCharacters(in: .whitespacesAndNewlines)
+            cleanedName = filtered.isEmpty ? nil : String(filtered.prefix(64))
+        } else {
+            cleanedName = nil
+        }
+
         return PairingInfo(
             host: host,
             port: port,
             fingerprint: fingerprint.uppercased(),
-            pairingPIN: pin
+            pairingPIN: pin,
+            hostName: cleanedName
         )
     }
 

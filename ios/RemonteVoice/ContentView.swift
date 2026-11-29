@@ -157,7 +157,7 @@ struct ContentView: View {
     private var statusCaption: String {
         if model.isConnected { return "● СЕАНС АКТИВЕН" }
         if model.isConnecting { return "● ПОДКЛЮЧЕНИЕ…" }
-        if model.isStandbyConnected { return "● ОЖИДАНИЕ НОУТБУКА" }
+        if model.isStandbyConnected { return "● ОЖИДАНИЕ ПОДКЛЮЧЕНИЯ" }
         return "● СЕАНС НЕ АКТИВЕН"
     }
 
@@ -166,14 +166,14 @@ struct ContentView: View {
             Text(statusCaption)
                 .font(.system(size: 11, weight: .semibold))
                 .tracking(0.7)
-                .foregroundStyle(activeSession ? BrandTheme.accent : BrandTheme.muted)
+                .foregroundStyle((activeSession || model.isStandbyConnected) ? BrandTheme.accent : BrandTheme.muted)
 
             Text(model.status)
                 .font(.system(size: 20, weight: .bold))
                 .foregroundStyle(BrandTheme.text)
                 .fixedSize(horizontal: false, vertical: true)
 
-            Text(model.activeHostLabel ?? "Одна локальная сеть с ноутбуком")
+            Text(model.activeHostLabel ?? "Одна локальная сеть с ПК")
                 .font(.system(size: 13))
                 .foregroundStyle(BrandTheme.muted)
         }
@@ -298,10 +298,14 @@ struct ContentView: View {
     }
 
     private func savedLaptopRow(_ laptop: SavedLaptop) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let trimmedName = laptop.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rowTitle = (trimmedName.isEmpty || trimmedName == "Ноутбук" || trimmedName == "ПК" || trimmedName == "Компьютер")
+            ? "ПК · \(laptop.lastIP)"
+            : trimmedName
+        return VStack(alignment: .leading, spacing: 10) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(alignment: .center, spacing: 8) {
-                    Text(laptop.name)
+                    Text(rowTitle)
                         .font(.system(size: 17, weight: .bold))
                         .foregroundStyle(BrandTheme.text)
 

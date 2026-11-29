@@ -34,11 +34,21 @@ final class BridgeModel: ObservableObject {
 
     private var activeFingerprint: String?
     private var activePairing: PairingInfo?
+    private var activeHostName: String?
     private var audioPreparingAttempt = 0
     private var pendingPreparingRetry = false
     private var userDisconnected = false
     private static let maxAudioPreparingRetries = 5
     private static let audioPreparingRetryDelayNs: UInt64 = 2_500_000_000
+
+    private static func cleanHostDisplayName(_ value: String?) -> String? {
+        guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !trimmed.isEmpty else {
+            return nil
+        }
+        let generic = Set(["Ноутбук", "ПК", "Компьютер"])
+        return generic.contains(trimmed) ? nil : String(trimmed.prefix(64))
+    }
 
     init() {
         laptops = SavedLaptopStore.load()
@@ -69,7 +79,7 @@ final class BridgeModel: ObservableObject {
             pendingPreparingRetry = false
             userDisconnected = false
             // Keep one-time PIN strictly in memory; persist laptop only after auth_ok.
-            startConnection(with: pairing, displayName: "Ноутбук")
+            startConnection(with: pairing, displayName: Self.cleanHostDisplayName(pairing.hostName) ?? "ПК")
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -97,7 +107,7 @@ final class BridgeModel: ObservableObject {
         guard !isConnecting, !isConnected else { return }
         guard CredentialStore.load(for: laptop.fingerprint) != nil else {
             laptops = SavedLaptopStore.remove(fingerprint: laptop.fingerprint)
-            errorMessage = "Ключ этого ноутбука не найден. Отсканируйте новый QR-код."
+            errorMessage = "Ключ этого компьютера не найден. Отсканируйте новый QR-код."
             syncStandbyState()
             return
         }
@@ -110,9 +120,13 @@ final class BridgeModel: ObservableObject {
         pendingPreparingRetry = false
         isConnecting = true
         errorMessage = nil
+        let targetName = Self.cleanHostDisplayName(laptop.name)
         activeFingerprint = laptop.fingerprint
-        activeHostLabel = "\(laptop.name) · \(laptop.lastIP)"
-        status = "Поиск «\(laptop.name)» в сети…"
+        activeHostName = targetName
+        activeHostLabel = "\(targetName ?? "ПК") · \(laptop.lastIP)"
+        status = targetName != nil
+            ? "Поиск «\(targetName!)» в сети…"
+            : "Поиск ПК (\(laptop.lastIP)) в сети…"
 
         resolveTask = Task { [weak self] in
             guard let self else { return }
@@ -123,9 +137,10 @@ final class BridgeModel: ObservableObject {
                 host: resolvedIP,
                 port: laptop.port,
                 fingerprint: laptop.fingerprint,
-                pairingPIN: nil
+                pairingPIN: nil,
+                hostName: targetName
             )
-            self.startConnection(with: pairing, displayName: laptop.name, incrementGeneration: false)
+            self.startConnection(with: pairing, displayName: targetName ?? "ПК", incrementGeneration: false)
         }
     }
 
@@ -209,6 +224,7 @@ final class BridgeModel: ObservableObject {
         isConnecting = false
         microphoneEnabled = false
         isChangingMicrophone = false
+        activeHostName = nil
         activeHostLabel = nil
         status = "Отключено · микрофон выключен"
         syncStandbyState()
@@ -226,9 +242,10 @@ final class BridgeModel: ObservableObject {
                 try await client.setMicrophoneEnabled(enabled)
                 guard !Task.isCancelled, self.isCurrent(client, currentGeneration) else { return }
                 self.microphoneEnabled = enabled
+                let hostTitle = self.activeHostName ?? "ПК"
                 self.status = enabled
-                    ? "Микрофон включён · голос идёт на ноутбук"
-                    : "Подключено. Микрофон выключен"
+                    ? "Микрофон включён · \(hostTitle)"
+                    : "Подключено к \(hostTitle) · микрофон выключен"
                 self.isChangingMicrophone = false
                 self.microphoneTask = nil
             } catch {
@@ -261,37 +278,44 @@ final class BridgeModel: ObservableObject {
         self.client = client
         self.activePairing = pairing
         self.activeFingerprint = pairing.fingerprint
+        let cleanDisplay = Self.cleanHostDisplayName(displayName)
+        self.activeHostName = cleanDisplay
         self.isConnecting = true
         self.isConnected = false
         self.microphoneEnabled = false
         self.isChangingMicrophone = false
-        self.activeHostLabel = "\(displayName) · \(pairing.host)"
-        self.status = "Подключение к \(pairing.host)…"
+        self.activeHostLabel = "\(cleanDisplay ?? "ПК") · \(pairing.host)"
+        self.status = cleanDisplay != nil
+            ? "Подключение к \(cleanDisplay!)…"
+            : "Подключение к ПК · \(pairing.host)…"
 
         client.onConnected = { [weak self, weak client] _, hostName in
             guard let self, let client, self.isCurrent(client, currentGeneration) else { return }
+            let resolvedName = Self.cleanHostDisplayName(hostName)
+                ?? Self.cleanHostDisplayName(displayName)
+                ?? "ПК"
             let stored = SavedLaptopStore.remember(
                 fingerprint: pairing.fingerprint,
                 host: pairing.host,
                 port: pairing.port,
-                name: hostName
+                name: resolvedName
             )
             self.laptops = stored
             self.activePairing = PairingInfo(
                 host: pairing.host,
                 port: pairing.port,
                 fingerprint: pairing.fingerprint,
-                pairingPIN: nil
+                pairingPIN: nil,
+                hostName: resolvedName
             )
+            self.activeHostName = resolvedName
             self.audioPreparingAttempt = 0
             self.pendingPreparingRetry = false
             self.isConnecting = false
             self.isConnected = true
             self.microphoneEnabled = false
-            let labelName = hostName?.trimmingCharacters(in: .whitespacesAndNewlines)
-            let resolvedName = (labelName?.isEmpty == false ? labelName! : displayName)
             self.activeHostLabel = "\(resolvedName) · \(pairing.host)"
-            self.status = "Подключено. Микрофон выключен"
+            self.status = "Подключено к \(resolvedName) · микрофон выключен"
             self.errorMessage = nil
         }
 
@@ -420,6 +444,7 @@ final class BridgeModel: ObservableObject {
         isConnecting = false
         activePairing = nil
         activeFingerprint = nil
+        activeHostName = nil
         activeHostLabel = nil
         status = wasConnecting
             ? "Не удалось подключиться"
@@ -441,6 +466,9 @@ final class BridgeModel: ObservableObject {
         if !shouldRun {
             isStandbyConnected = false
             standbyLaptopName = nil
+            if !isConnected && !isConnecting {
+                activeHostLabel = nil
+            }
         }
 
         standbyController.update(
@@ -451,10 +479,19 @@ final class BridgeModel: ObservableObject {
             deviceName: InstallationIdentity.deviceName(),
             onAuthenticated: { [weak self] laptop, hostName in
                 guard let self else { return }
+                let resolvedName = Self.cleanHostDisplayName(hostName)
+                    ?? Self.cleanHostDisplayName(laptop.name)
+                    ?? "ПК"
+                self.laptops = SavedLaptopStore.updateHostInfo(
+                    fingerprint: laptop.fingerprint,
+                    host: laptop.lastIP,
+                    name: resolvedName
+                )
                 self.isStandbyConnected = true
-                self.standbyLaptopName = hostName
+                self.standbyLaptopName = resolvedName
                 if !self.isConnected && !self.isConnecting {
-                    self.status = "Ожидание подключения от «\(hostName)»"
+                    self.activeHostLabel = "\(resolvedName) · \(laptop.lastIP)"
+                    self.status = "Ожидание подключения от «\(resolvedName)»"
                 }
             },
             onDisconnectedRetry: { [weak self] laptop in
@@ -462,7 +499,11 @@ final class BridgeModel: ObservableObject {
                 self.isStandbyConnected = false
                 self.standbyLaptopName = nil
                 if !self.isConnected && !self.isConnecting && laptop.standbyEnabled {
-                    self.status = "Ожидание ноутбука «\(laptop.name)» в сети…"
+                    let labelName = Self.cleanHostDisplayName(laptop.name)
+                    self.activeHostLabel = "\(labelName ?? "ПК") · \(laptop.lastIP)"
+                    self.status = labelName != nil
+                        ? "Ожидание «\(labelName!)» в сети…"
+                        : "Ожидание ПК (\(laptop.lastIP)) в сети…"
                 }
             },
             onStartSession: { [weak self] laptop in
@@ -474,7 +515,10 @@ final class BridgeModel: ObservableObject {
                 self.userDisconnected = false
                 self.audioPreparingAttempt = 0
                 self.pendingPreparingRetry = false
-                self.startConnection(with: laptop.pairingInfo(), displayName: laptop.name)
+                self.startConnection(
+                    with: laptop.pairingInfo(),
+                    displayName: Self.cleanHostDisplayName(laptop.name) ?? "ПК"
+                )
             },
             onForgotten: { [weak self] laptop, message in
                 guard let self else { return }
@@ -484,6 +528,7 @@ final class BridgeModel: ObservableObject {
                 self.laptops = SavedLaptopStore.remove(fingerprint: laptop.fingerprint)
                 self.errorMessage = message
                 if !self.isConnected && !self.isConnecting {
+                    self.activeHostLabel = nil
                     self.status = "Готов к подключению"
                 }
             },
@@ -496,6 +541,7 @@ final class BridgeModel: ObservableObject {
                 }
                 self.errorMessage = message
                 if !self.isConnected && !self.isConnecting {
+                    self.activeHostLabel = nil
                     self.status = "Готов к подключению"
                 }
             }

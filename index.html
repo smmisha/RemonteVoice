@@ -1,0 +1,444 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>RemonteVoice — телефон как микрофон, наушники и экран для ПК по Wi-Fi</title>
+  <meta name="description" content="Подключите смартфон к Windows 10/11 в локальной сети: виртуальный микрофон для звонков, возврат звука ПК в наушники телефона и просмотр экрана без облака.">
+  <meta name="theme-color" content="#101815">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="RemonteVoice">
+  <meta property="og:description" content="Phone as a wireless mic, headset and screen viewer for Windows over local Wi-Fi.">
+  <meta property="og:image" content="https://smmisha.github.io/RemonteVoice/assets/brand-emblem.png">
+  <meta property="og:url" content="https://smmisha.github.io/RemonteVoice/">
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body data-page="home">
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="./index.html" data-page-link="./index.html" aria-label="RemonteVoice">
+        <span class="brand-mark">
+          <img src="./assets/brand-emblem.png" alt="RemonteVoice" width="36" height="36">
+        </span>
+        <span>RemonteVoice</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="#downloads" data-i18n="navDownloads">Скачать</a>
+        <a href="#how-it-works" data-i18n="navHowItWorks">Как работает</a>
+        <a href="#quick-start" data-i18n="navSetup">Быстрый старт</a>
+        <a href="./privacy.html" data-page-link="./privacy.html" data-i18n="navPrivacy">Приватность</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" data-lang-btn="ru" aria-pressed="true">RU</button>
+          <button type="button" class="lang-btn" data-lang-btn="uk" aria-pressed="false">УКР</button>
+          <button type="button" class="lang-btn" data-lang-btn="en" aria-pressed="false">EN</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container hero-grid">
+        <div>
+          <h1 data-i18n="heroTitle">Телефон как микрофон, наушники и экран для ПК</h1>
+          <p class="hero-lead" data-i18n="heroLead">
+            Передавайте голос со смартфона в Discord, Zoom или игры как отдельный микрофон Windows, слушайте звук компьютера в наушниках и при необходимости откройте экран ПК — напрямую по локальному Wi-Fi.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-primary" href="#downloads">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3v12" />
+                <path d="m7 10 5 5 5-5" />
+                <path d="M5 20h14" />
+              </svg>
+              <span data-i18n="heroCtaDownload">Скачать для Windows и Android</span>
+            </a>
+            <a class="btn btn-secondary" href="#how-it-works" data-i18n="heroCtaHow">Как устроена связь</a>
+          </div>
+          <div class="hero-platforms">
+            <span><i class="dot" aria-hidden="true"></i><span data-i18n="heroReqWin">Windows 10 / 11 x64</span></span>
+            <span><i class="dot" aria-hidden="true"></i><span data-i18n="heroReqAndroid">Android 8.0+</span></span>
+            <span><i class="dot dot-spark" aria-hidden="true"></i><span data-i18n="heroReqIos">iPhone (iOS 17+) — скоро</span></span>
+          </div>
+        </div>
+
+        <aside class="bridge-stage" aria-label="RemonteVoice signal path preview">
+          <div class="emblem-frame">
+            <img class="emblem-art" src="./assets/brand-emblem.png" alt="RemonteVoice phone and Windows PC bridge emblem" width="112" height="112">
+            <div class="emblem-meta">
+              <div class="session-pill tabular" data-i18n="stageStatus">TLS · Порт 8765 · Локальная сеть</div>
+              <div class="emblem-host" data-i18n="stageHostLabel">Рабочий хост: DESKTOP-B8GGLVT</div>
+              <p class="emblem-endpoint" data-i18n="stageSubHost">Сверка сертификата из QR · без облака и учётных записей</p>
+            </div>
+          </div>
+
+          <div class="route-tabs" role="tablist" aria-label="Signal channels">
+            <button type="button" role="tab" class="route-tab" data-route-tab="mic" aria-selected="true" data-i18n="tabMic">Голос → ПК</button>
+            <button type="button" role="tab" class="route-tab" data-route-tab="audio" aria-selected="false" data-i18n="tabAudio">Звук ПК → Наушники</button>
+            <button type="button" role="tab" class="route-tab" data-route-tab="screen" aria-selected="false" data-i18n="tabScreen">Экран ПК</button>
+          </div>
+
+          <div class="route-readout" aria-live="polite">
+            <div class="route-path">
+              <span id="route-from">Микрофон телефона</span>
+              <span id="route-wire" class="route-wire" aria-hidden="true"></span>
+              <span id="route-to">Виртуальный микрофон Windows</span>
+            </div>
+            <p id="route-desc" class="route-desc">
+              48 кГц PCM по TLS-каналу поступает в системный виртуальный вход. Включается и выключается вручную одной кнопкой; встроенный микрофон ноутбука можно автоматически глушить на время сеанса.
+            </p>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="section" id="downloads">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <h2 data-i18n="downloadsTitle">Скачать RemonteVoice</h2>
+            <p class="section-lead" data-i18n="downloadsLead">
+              Для работы нужны два компонента в одной локальной сети: приложение Host на Windows и клиент на телефоне.
+            </p>
+          </div>
+        </div>
+
+        <div class="download-grid">
+          <article class="platform-panel is-primary">
+            <div>
+              <div class="platform-head">
+                <div class="platform-title-wrap">
+                  <span class="platform-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="currentColor">
+                      <path d="M3 4.5 11.2 3.3v8H3v-6.8Zm9.4-1.4L21 2v9.3h-8.6V3.1ZM3 12.7h8.2v8L3 19.5v-6.8Zm9.4 0H21V22l-8.6-1.2v-8.1Z" />
+                    </svg>
+                  </span>
+                  <div>
+                    <h3 data-i18n="winTitle">Windows 10 / 11 (x64)</h3>
+                    <p class="platform-sub" data-i18n="winSub">Хост, виртуальный аудиодрайвер и QR-сопряжение</p>
+                  </div>
+                </div>
+                <span class="status-badge is-ready tabular" data-i18n="winBadge">Релиз v0.1.50</span>
+              </div>
+
+              <div class="platform-body" style="margin-top: 16px;">
+                <p data-i18n="winBody">
+                  Управляет TLS-сервером, виртуальной аудиопарой RemonteVoiceAudio, возвратом звука и защитой от сбоев при отключении.
+                </p>
+                <ul class="spec-list">
+                  <li data-i18n="winFeat1">Виртуальный микрофон и возврат WASAPI без сторонних микшеров</li>
+                  <li data-i18n="winFeat2">Изоляция динамиков ноутбука и восстановление ролей при разрыве</li>
+                  <li data-i18n="winFeat3">Трансляция основного экрана при явном согласии на хосте</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="platform-actions">
+              <a id="win-store-btn" class="btn btn-store is-pending" aria-disabled="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M6 7h12l1 13H5L6 7Z" />
+                  <path d="M9 7V5a3 3 0 0 1 6 0v2" />
+                </svg>
+                <span id="win-store-label" data-i18n="winStorePending">Microsoft Store — скоро</span>
+              </a>
+
+              <a id="win-setup-link" class="btn btn-primary" href="https://github.com/smmisha/RemonteVoice/releases/download/v0.1.50/RemonteVoice-Setup-0.1.50.zip" download="RemonteVoice-Setup-0.1.50.zip">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3v12" />
+                  <path d="m7 10 5 5 5-5" />
+                  <path d="M5 20h14" />
+                </svg>
+                <span data-i18n="winSetupBtn">Скачать установщик ZIP</span>
+              </a>
+
+              <p class="platform-sub" data-i18n="winStoreHint">
+                Публикация в Microsoft Store готовится; пока доступен прямой архив установщика (install.cmd).
+              </p>
+
+              <div class="artifact-meta tabular">
+                <span id="win-setup-size">0.1.50 · 45.9 МБ</span>
+                <button type="button" id="win-sha-btn" class="copy-hash" data-hash="4cd20c122ff9635ab1695a163b6e3effee9f2fe03703071d665ba29da0cdd8d4" data-i18n-title="copyHashLabel" title="Копировать SHA-256">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="9" y="9" width="11" height="11" rx="2" />
+                    <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                  </svg>
+                  <span data-hash-label>SHA-256: 4cd20c12…da0cdd8d4</span>
+                </button>
+              </div>
+            </div>
+          </article>
+
+          <article class="platform-panel">
+            <div>
+              <div class="platform-head">
+                <div class="platform-title-wrap">
+                  <span class="platform-icon" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="6" y="3" width="12" height="18" rx="3" />
+                      <path d="M10 6h4" />
+                      <circle cx="12" cy="17.5" r="0.8" fill="currentColor" stroke="none" />
+                    </svg>
+                  </span>
+                  <div>
+                    <h3 data-i18n="androidTitle">Android</h3>
+                    <p class="platform-sub" data-i18n="androidSub">Клиент для звонков, наушников и экрана ПК</p>
+                  </div>
+                </div>
+                <span class="status-badge is-ready tabular" data-i18n="androidBadge">APK v0.1.42</span>
+              </div>
+
+              <div class="platform-body" style="margin-top: 16px;">
+                <p data-i18n="androidBody">
+                  Подключается по QR-коду или сохранённому адресу хоста, работает в фоновом режиме сопряжения и поддерживает полноэкранный зум.
+                </p>
+                <ul class="spec-list">
+                  <li data-i18n="androidFeat1">Быстрое сопряжение через встроенный QR-сканер или ссылку remontevoice://</li>
+                  <li data-i18n="androidFeat2">Явное включение микрофона, управление громкостью и фоновое уведомление</li>
+                  <li data-i18n="androidFeat3">Отображение имени подключённого ПК и выбор из нескольких хостов</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="platform-actions">
+              <a id="android-apk-link" class="btn btn-primary" href="https://github.com/smmisha/RemonteVoice/releases/download/v0.1.50/RemonteVoice-Android-0.1.42-release.apk" download="RemonteVoice-Android-0.1.42-release.apk">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M12 3v12" />
+                  <path d="m7 10 5 5 5-5" />
+                  <path d="M5 20h14" />
+                </svg>
+                <span data-i18n="androidBtn">Скачать Android APK</span>
+              </a>
+
+              <div>
+                <div class="artifact-meta tabular">
+                  <span id="android-apk-size">0.1.42 · 2.1 МБ</span>
+                  <button type="button" id="android-sha-btn" class="copy-hash" data-hash="9cdf025f6330a40912777da7cd291b823c0394c5e732842bc1bc5e876d704fce" data-i18n-title="copyHashLabel" title="Копировать SHA-256">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="9" y="9" width="11" height="11" rx="2" />
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                    </svg>
+                    <span data-hash-label>SHA-256: 9cdf025f…6d704fce</span>
+                  </button>
+                </div>
+                <p id="android-cert-line" class="cert-line">Сертификат подписи SHA-256: 24e7a3bf…a41f22ed (dev.remontevoice.android)</p>
+              </div>
+            </div>
+          </article>
+
+          <article class="platform-panel is-muted">
+            <div>
+              <div class="platform-head">
+                <div class="platform-title-wrap">
+                  <span class="platform-icon is-muted" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                      <rect x="6" y="3" width="12" height="18" rx="3" />
+                      <path d="M9.5 5.5h5" />
+                      <path d="M10 18.5h4" />
+                    </svg>
+                  </span>
+                  <div>
+                    <h3 data-i18n="iosTitle">iPhone</h3>
+                    <p class="platform-sub" data-i18n="iosSub">Нативный клиент для iOS 17 и новее</p>
+                  </div>
+                </div>
+                <span class="status-badge is-soon" data-i18n="iosBadge">Скоро</span>
+              </div>
+
+              <div class="platform-body" style="margin-top: 16px;">
+                <p data-i18n="iosBody">
+                  Нативный клиент для iPhone с QR-сканером, фоновым режимом ожидания и просмотром экрана сейчас готовится к публичному выпуску.
+                </p>
+                <ul class="spec-list">
+                  <li data-i18n="iosFeat1">Подключение по QR и локальной сети без промежуточных серверов</li>
+                  <li data-i18n="iosFeat2">Передача голоса 48 kHz и фоновый аудиосеанс в наушниках</li>
+                  <li data-i18n="iosFeat3">Публичная ссылка для загрузки появится здесь позже</li>
+                </ul>
+              </div>
+            </div>
+
+            <div class="platform-actions">
+              <div class="btn btn-upcoming" aria-disabled="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M12 7v5l3 2" />
+                </svg>
+                <span data-i18n="iosSoonBtn">Скоро</span>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="how-it-works">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <h2 data-i18n="archTitle">Почему это работает стабильно</h2>
+            <p class="section-lead" data-i18n="archLead">
+              Каждое направление звука и экран вынесены в контролируемые потоки без облачного посредника.
+            </p>
+          </div>
+        </div>
+
+        <div class="architecture-split">
+          <div class="feature-block">
+            <h3>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3 5 6v6c0 4.8 3 8.8 7 10 4-1.2 7-5.2 7-10V6l-7-3Z" />
+                <path d="m9.5 12.2 1.8 1.8 3.4-3.6" />
+              </svg>
+              <span data-i18n="arch1Title">Защита устройств Windows при сбоях</span>
+            </h3>
+            <p data-i18n="arch1Body">
+              Перед началом сеанса Host запоминает исходные устройства вывода, микрофон и состояние mute. При обрыве Wi-Fi, закрытии телефона или аварийном завершении отдельный защитный механизм возвращает звук на ноутбук.
+            </p>
+          </div>
+
+          <div class="feature-block">
+            <h3>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3Z" />
+                <path d="M19 10v1a7 7 0 0 1-14 0v-1" />
+                <path d="M12 18v3" />
+                <path d="M8 21h8" />
+              </svg>
+              <span data-i18n="arch2Title">Нет лишней задержки и эхопетли</span>
+            </h3>
+            <p data-i18n="arch2Body">
+              Голос телефона и системный звук Windows разведены по независимым каналам. Переполнение очереди микрофона не копит старую речь — звонок остаётся синхронным.
+            </p>
+          </div>
+
+          <div class="feature-block">
+            <h3>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="4" y="4" width="7" height="7" rx="1.5" />
+                <rect x="13" y="4" width="7" height="7" rx="1.5" />
+                <rect x="4" y="13" width="7" height="7" rx="1.5" />
+                <path d="M14 14h2v2h-2zM18 14h2v6h-6v-2h4v-4Z" />
+              </svg>
+              <span data-i18n="arch3Title">Прямая связь с отпечатком сертификата</span>
+            </h3>
+            <p data-i18n="arch3Body">
+              При сканировании QR-кода смартфон фиксирует SHA-256 отпечаток TLS-сертификата хоста. Соединение принимается только на выбранном приватном IPv4-адаптере.
+            </p>
+          </div>
+
+          <div class="feature-block">
+            <h3>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 12.55a11 11 0 0 1 14.08 0" />
+                <path d="M8.5 16.05a6 6 0 0 1 7 0" />
+                <circle cx="12" cy="19.5" r="1" fill="currentColor" stroke="none" />
+              </svg>
+              <span data-i18n="arch4Title">Работает в одном Wi-Fi и через мобильный хотспот</span>
+            </h3>
+            <p data-i18n="arch4Body">
+              Если роутер изолирует клиентов, включите встроенный мобильный хотспот Windows 10/11 и выберите адаптер 192.168.137.1 прямо в списке адресов Host.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="quick-start">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <h2 data-i18n="setupTitle">Три шага до первого звонка</h2>
+            <p class="section-lead" data-i18n="setupLead">
+              Настройка занимает пару минут и не требует регистрации аккаунта.
+            </p>
+          </div>
+        </div>
+
+        <div class="steps-row">
+          <div class="step-box">
+            <span class="step-tag" data-i18n="step1Tag">Шаг 1 · ПК</span>
+            <h3 data-i18n="step1Title">Установите Windows Host</h3>
+            <p data-i18n="step1Body">
+              Распакуйте RemonteVoice-Setup-0.1.50.zip и запустите install.cmd от имени администратора (или дождитесь релиза в Microsoft Store). Разрешите доступ для частной сети в брандмауэре Windows.
+            </p>
+          </div>
+
+          <div class="step-box">
+            <span class="step-tag" data-i18n="step2Tag">Шаг 2 · Смартфон</span>
+            <h3 data-i18n="step2Title">Отсканируйте QR-код</h3>
+            <p data-i18n="step2Body">
+              Нажмите «Новое сопряжение» в окне Host, откройте RemonteVoice на Android и наведите камеру на QR-код или вставьте ссылку remontevoice://pair.
+            </p>
+          </div>
+
+          <div class="step-box">
+            <span class="step-tag" data-i18n="step3Tag">Шаг 3 · Звонок</span>
+            <h3 data-i18n="step3Title">Выберите микрофон в программе</h3>
+            <p data-i18n="step3Body">
+              Подключите наушники к телефону. В Discord, Zoom или браузере выберите устройство записи RemonteVoice Audio и включайте микрофон на смартфоне, когда нужно говорить.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="section" id="faq">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <h2 data-i18n="faqTitle">Частые вопросы</h2>
+          </div>
+        </div>
+
+        <div class="faq-list">
+          <details class="faq-item">
+            <summary data-i18n="faq1Q">Почему Windows SmartScreen или брандмауэр просят подтверждение при установке ZIP?</summary>
+            <div class="faq-answer" data-i18n-html="faq1A">
+              Установочный пакет собран из открытого репозитория и пока распространяется без коммерческого EV-сертификата. Приложение поднимает локальный сервер на TCP-порту <code>8765</code> и ставит тестово подписанный виртуальный аудиодрайвер <code>RemonteVoiceAudio</code>. Все хэши SHA-256 публикуются рядом со сборкой — их можно сверить перед запуском.
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary data-i18n="faq2Q">Когда появится ссылка в Microsoft Store и версия для iPhone?</summary>
+            <div class="faq-answer" data-i18n-html="faq2A">
+              Публикация Windows Host в Microsoft Store готовится — после прохождения проверки кнопка на этой странице сразу обновится на прямую ссылку Store. Клиент для iPhone помечен статусом «Скоро» и станет доступен после подготовки публичной дистрибуции.
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary data-i18n="faq3Q">Как обновить Android APK и зачем указан SHA-256 сертификата?</summary>
+            <div class="faq-answer" data-i18n-html="faq3A">
+              Публичный APK подписан постоянным релизным ключом (пакет <code>dev.remontevoice.android</code>, отпечаток сертификата <code>24e7a3bf...41f22ed</code>). Повторное совпадение этого отпечатка гарантирует, что последующие версии безопасно установятся поверх без потери сохранённых хостов.
+            </div>
+          </details>
+
+          <details class="faq-item">
+            <summary data-i18n="faq4Q">Нужен ли интернет для работы RemonteVoice?</summary>
+            <div class="faq-answer" data-i18n-html="faq4A">
+              Нет. После установки программы на ПК и телефон весь аудиопоток, управление и просмотр экрана идут строго внутри вашей локальной сети Wi-Fi или мобильного хотспота ноутбука.
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span data-i18n="footerCopy">Открытый проект под лицензией MIT. Работает в локальной сети.</span>
+      <div class="footer-links">
+        <a href="./privacy.html" data-page-link="./privacy.html" data-i18n="footerPrivacy">Политика конфиденциальности</a>
+        <a href="https://github.com/smmisha/RemonteVoice/releases" target="_blank" rel="noopener noreferrer" data-i18n="footerReleases">Все релизы GitHub</a>
+        <a href="https://github.com/smmisha/RemonteVoice" target="_blank" rel="noopener noreferrer" data-i18n="footerRepo">Исходный код</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

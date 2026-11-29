@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Политика конфиденциальности — RemonteVoice</title>
+  <meta name="description" content="Как RemonteVoice обрабатывает звук, экран и подключения: только локальная сеть, без облачных серверов, аккаунтов и аналитики.">
+  <meta name="theme-color" content="#101815">
+  <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./assets/apple-touch-icon.png">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./app.js" defer></script>
+</head>
+<body data-page="privacy">
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="brand" href="./index.html" data-page-link="./index.html" aria-label="RemonteVoice">
+        <span class="brand-mark">
+          <img src="./assets/brand-emblem.png" alt="RemonteVoice" width="36" height="36">
+        </span>
+        <span>RemonteVoice</span>
+      </a>
+
+      <nav class="nav-links" aria-label="Primary">
+        <a href="./index.html#downloads" data-page-link="./index.html#downloads" data-i18n="navDownloads">Скачать</a>
+        <a href="./index.html#how-it-works" data-page-link="./index.html#how-it-works" data-i18n="navHowItWorks">Как работает</a>
+        <a href="./privacy.html" data-page-link="./privacy.html" aria-current="page" data-i18n="navPrivacy">Приватность</a>
+      </nav>
+
+      <div class="header-actions">
+        <div class="lang-switch" role="group" aria-label="Language">
+          <button type="button" class="lang-btn" data-lang-btn="ru" aria-pressed="true">RU</button>
+          <button type="button" class="lang-btn" data-lang-btn="uk" aria-pressed="false">УКР</button>
+          <button type="button" class="lang-btn" data-lang-btn="en" aria-pressed="false">EN</button>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <main class="doc-shell">
+    <div class="container">
+      <div class="doc-header">
+        <p style="margin: 0 0 18px;">
+          <a href="./index.html" data-page-link="./index.html" data-i18n="backHome">← На главную</a>
+        </p>
+        <h1 data-i18n="privacyTitle">Политика конфиденциальности RemonteVoice</h1>
+        <p class="doc-meta" data-i18n="privacyUpdated">
+          Актуально на 29 ноября 2026 г. · Версия продукта: Windows Host 0.1.50 / Android 0.1.42 / iOS
+        </p>
+      </div>
+
+      <article class="doc-article">
+        <section class="doc-block">
+          <h2 data-i18n="privacy1Title">1. Общие принципы</h2>
+          <p data-i18n="privacy1Body">
+            RemonteVoice — клиент-серверное приложение для передачи звука и изображения в локальной сети между компьютером с Windows и вашим смартфоном. Проект не собирает телеметрию, рекламные идентификаторы или поведенческую аналитику и не требует создания учётной записи.
+          </p>
+        </section>
+
+        <section class="doc-block">
+          <h2 data-i18n="privacy2Title">2. Какие данные обрабатываются локально</h2>
+          <ul data-i18n-list="privacy2List">
+            <li>Аудиопоток микрофона телефона и системный звук Windows (PCM 48 кГц) передаются исключительно напрямую между вашими устройствами по шифрованному соединению TLS в локальной сети и не сохраняются на диск.</li>
+            <li>Экран компьютера передаётся только при явном включении соответствующего переключателя в Windows Host и автоматическом завершении при закрытии экрана или потере связи; кадры не записываются в постоянное хранилище.</li>
+            <li>Локальные параметры сопряжения (имя устройства, IP-адрес хоста, токены доступа и SHA-256 отпечаток сертификата Host) хранятся только на ваших устройствах (%APPDATA%\RemonteVoice на Windows и защищённое хранилище Android/iOS).</li>
+          </ul>
+        </section>
+
+        <section class="doc-block">
+          <h2 data-i18n="privacy3Title">3. Разрешения устройств</h2>
+          <ul data-i18n-list="privacy3List">
+            <li>Микрофон (Android / iOS): используется для захвата вашего голоса и передачи на виртуальный микрофон Windows только после явного нажатия кнопки микрофона пользователем.</li>
+            <li>Камера (Android / iOS): используется исключительно в момент сканирования QR-кода сопряжения с экрана Windows Host; фото и видео не сохраняются.</li>
+            <li>Уведомления и фоновый режим: необходимы системе для поддержания стабильного аудиоканала и быстрого возврата аудиоролей при сворачивании.</li>
+            <li>Локальная сеть (Wi-Fi / LAN): порт TCP 8765 используется только для прямого обмена между вашими устройствами.</li>
+          </ul>
+        </section>
+
+        <section class="doc-block">
+          <h2 data-i18n="privacy4Title">4. Передача третьим лицам и облачные сервисы</h2>
+          <p data-i18n="privacy4Body">
+            RemonteVoice не использует облачные релеи, сторонние аналитические SDK, рекламные сети и не отправляет аудио-, видео- или пользовательские данные разработчику или третьим лицам.
+          </p>
+        </section>
+
+        <section class="doc-block">
+          <h2 data-i18n="privacy5Title">5. Удаление локальных данных и контакты</h2>
+          <p data-i18n="privacy5Body">
+            Вы можете в любой момент удалить сохранённые сопряжения в окне приложения (кнопка сброса/отвязки устройства) или полностью очистить папку настроек при удалении приложения. По вопросам конфиденциальности и безопасности обращайтесь через трекер проекта на GitHub: github.com/smmisha/RemonteVoice/issues.
+          </p>
+        </section>
+      </article>
+    </div>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container footer-inner">
+      <span data-i18n="footerCopy">Открытый проект под лицензией MIT. Работает в локальной сети.</span>
+      <div class="footer-links">
+        <a href="./index.html" data-page-link="./index.html" data-i18n="backHome">← На главную</a>
+        <a href="https://github.com/smmisha/RemonteVoice/releases" target="_blank" rel="noopener noreferrer" data-i18n="footerReleases">Все релизы GitHub</a>
+        <a href="https://github.com/smmisha/RemonteVoice" target="_blank" rel="noopener noreferrer" data-i18n="footerRepo">Исходный код</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

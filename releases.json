@@ -1,0 +1,25 @@
+{
+  "releaseTag": "v0.1.50",
+  "releaseUrl": "https://github.com/smmisha/RemonteVoice/releases/tag/v0.1.50",
+  "windows": {
+    "version": "0.1.50",
+    "msStoreUrl": "",
+    "setupUrl": "https://github.com/smmisha/RemonteVoice/releases/download/v0.1.50/RemonteVoice-Setup-0.1.50.zip",
+    "setupFile": "RemonteVoice-Setup-0.1.50.zip",
+    "setupBytes": 48154928,
+    "setupSha256": "4cd20c122ff9635ab1695a163b6e3effee9f2fe03703071d665ba29da0cdd8d4"
+  },
+  "android": {
+    "version": "0.1.42",
+    "packageId": "dev.remontevoice.android",
+    "apkUrl": "https://github.com/smmisha/RemonteVoice/releases/download/v0.1.50/RemonteVoice-Android-0.1.42-release.apk",
+    "apkFile": "RemonteVoice-Android-0.1.42-release.apk",
+    "apkBytes": 2178182,
+    "apkSha256": "9cdf025f6330a40912777da7cd291b823c0394c5e732842bc1bc5e876d704fce",
+    "certSha256": "24e7a3bf3ceda0f066213ea97a84d840e717641fedc7cf40683255a2a41f22ed"
+  },
+  "ios": {
+    "status": "soon",
+    "minOs": "17.0"
+  }
+}

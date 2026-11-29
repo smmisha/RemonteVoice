@@ -231,7 +231,7 @@ struct ContentView: View {
                     )
 
                     HStack(spacing: 10) {
-                        brandButton("Из буфера", systemImage: "doc.on.clipboard", style: .secondary) {
+                        brandButton("Из буфера", systemImage: "doc.on.clipboard", style: .secondary, expandWidth: false) {
                             pastePairingLink()
                         }
                         brandButton("Подключиться", systemImage: "arrow.right.circle", style: .secondary) {
@@ -260,7 +260,7 @@ struct ContentView: View {
                 brandButton("Подключиться", systemImage: "play.fill", style: .primary, minHeight: 46) {
                     model.connect(to: laptop)
                 }
-                brandButton("Удалить", systemImage: "trash", style: .surface, minHeight: 46) {
+                brandButton("Удалить", systemImage: "trash", style: .surface, minHeight: 46, expandWidth: false) {
                     laptopPendingDelete = laptop
                 }
             }
@@ -480,6 +480,7 @@ struct ContentView: View {
         systemImage: String,
         style: ButtonTone,
         minHeight: CGFloat = 52,
+        expandWidth: Bool = true,
         action: @escaping () -> Void
     ) -> some View {
         Button(action: action) {
@@ -487,7 +488,8 @@ struct ContentView: View {
                 title: title,
                 systemImage: systemImage,
                 style: style,
-                minHeight: minHeight
+                minHeight: minHeight,
+                expandWidth: expandWidth
             )
         }
         .buttonStyle(.plain)
@@ -499,6 +501,7 @@ struct ContentView: View {
         let systemImage: String
         let style: ButtonTone
         let minHeight: CGFloat
+        let expandWidth: Bool
 
         private var backgroundColor: Color {
             guard isEnabled else { return BrandTheme.disabled }
@@ -530,10 +533,11 @@ struct ContentView: View {
             Label(title, systemImage: systemImage)
                 .font(.system(size: 16, weight: .semibold))
                 .lineLimit(1)
-                .minimumScaleFactor(0.8)
+                .minimumScaleFactor(0.75)
                 .foregroundStyle(foregroundColor)
-                .frame(maxWidth: .infinity, minHeight: minHeight)
-                .padding(.horizontal, 14)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: expandWidth ? .infinity : nil, minHeight: minHeight)
+                .fixedSize(horizontal: !expandWidth, vertical: false)
                 .background(backgroundColor, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .overlay {
                     if let borderColor {

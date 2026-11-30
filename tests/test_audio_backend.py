@@ -94,6 +94,27 @@ class DriverBackendHealthTests(unittest.TestCase):
                 with self.assertRaises(AudioBackendError):
                     prepare_driver_audio_backend(observe)
 
+    def test_unavailable_reason_names_the_single_failing_field(self):
+        cases = (
+            ({}, 'ready'),
+            ({'broker_authenticated': False}, 'not_authenticated'),
+            ({'endpoints_verified': False}, 'not_authenticated'),
+            ({'protocol_version': 2}, 'protocol_version'),
+            ({'cleanup_pending': True}, 'cleanup_or_mic_state'),
+            ({'mic_requested': True}, 'mic_writer_not_ready'),
+            ({'capture_endpoint_id': ''}, 'endpoint_ids_invalid'),
+            ({'microphone_endpoint_id': 'RENDER-ID'}, 'endpoint_ids_equal'),
+            ({'observed_at': 9.0}, 'observation_stale'),
+        )
+        for changes, expected in cases:
+            with self.subTest(changes=changes, expected=expected):
+                self.assertEqual(self.backend(**changes).unavailable_reason(), expected)
+        self.assertEqual(DriverAudioBackend(lambda: None, clock=lambda: 10.1)
+                         .unavailable_reason(), 'bad_snapshot')
+        self.assertEqual(DriverAudioBackend(
+            lambda: (_ for _ in ()).throw(OSError('offline')), clock=lambda: 10.1)
+            .unavailable_reason(), 'observe_failed')
+
     def test_poll_does_not_renew_a_stale_monitor_snapshot(self):
         clock = [10.0]
         backend = DriverAudioBackend(lambda: self.status, clock=lambda: clock[0])

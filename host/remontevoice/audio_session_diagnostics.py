@@ -11,10 +11,12 @@ _LOCAL_REASONS = {
     "Host audio error": "host_error",
     "Host stopping": "host_stopping",
     "Audio readiness timeout": "audio_ready_timeout",
+    "Audio component is preparing": "audio_component_unavailable",
 }
 _STAGES = {"route_prepare", "audio_setup", "auth_reply", "audio_ready", "audio_start", "stream",
            "audio_progress", "audio_cleanup", "system_send", "system_capture", "phone_playback"}
-_FAILURES = {"none", "route_prepare_timeout", "audio_start_timeout", "cancelled", "session_error"}
+_FAILURES = {"none", "route_prepare_timeout", "audio_start_timeout", "cancelled",
+              "session_error", "session_rejected"}
 
 
 def _tag(value):

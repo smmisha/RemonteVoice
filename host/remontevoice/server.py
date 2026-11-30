@@ -38,6 +38,25 @@ _AUDIO_READY_TIMEOUT = 8.0
 _AUDIO_READY_MESSAGE_MAX_LENGTH = 128
 
 
+class SessionRejected(RuntimeError):
+    """A Host-side refusal that closes only this session; listening continues.
+
+    The Host raises this when its audio component is temporarily unavailable
+    (for example while the driver runtime is being re-prepared). It must never
+    stop the listener: the phone retries and the Host stays in standby.
+    """
+
+    def __init__(self, code: int, reason: str) -> None:
+        if type(code) is not int or not 4000 <= code <= 4999:
+            raise ValueError("A local session rejection code is required")
+        if (type(reason) is not str or not reason or len(reason) > 96
+                or not reason.isascii() or any(ord(ch) < 32 or ord(ch) > 126 for ch in reason)):
+            raise ValueError("A bounded printable ASCII rejection reason is required")
+        super().__init__(reason)
+        self.code = code
+        self.reason = reason
+
+
 class RemonteVoiceServer:
     def __init__(
         self,
@@ -98,6 +117,11 @@ class RemonteVoiceServer:
 
     def is_current_audio_session(self, session: object) -> bool:
         return session is not None and self._audio_session is session
+
+    @property
+    def has_active_session(self) -> bool:
+        """An admitted phone currently depends on the audio component."""
+        return self._audio_session is not None
 
     @property
     def screen_streaming(self) -> bool:
@@ -244,6 +268,7 @@ class RemonteVoiceServer:
             diagnostic_id = uuid.uuid4().hex
             diagnostic_stage = "route_prepare"
             diagnostic_failure = "none"
+            routes_prepared = True
             try:
                 if self.on_session_start is not None:
                     try:
@@ -258,6 +283,14 @@ class RemonteVoiceServer:
                         # server cannot admit another session in the meantime.
                         self.stop()
                         raise RuntimeError("Не удалось вовремя подготовить аудиоустройства") from None
+                    except SessionRejected as rejected:
+                        # Rejected before any device route was changed: keep the
+                        # listener and the recovery guard exactly as they are.
+                        routes_prepared = False
+                        raise rejected from None
+                    if isinstance(prepared, SessionRejected):
+                        routes_prepared = False
+                        raise prepared
                     if prepared is not True:
                         raise RuntimeError("Не удалось подготовить аудиоустройства")
                 if self._stop_requested.is_set():
@@ -340,6 +373,18 @@ class RemonteVoiceServer:
                 raise
             except ConnectionClosed:
                 pass
+            except SessionRejected as rejected:
+                # Only this session is refused; the listener keeps accepting and
+                # the phone receives a retryable close code instead of a 1011.
+                diagnostic_failure = "session_rejected"
+                # A retryable refusal is not a session error: keep it as a
+                # warning so the Host log distinguishes it from real failures.
+                LOGGER.warning("audio_session_rejected stage=%s code=%d",
+                               diagnostic_stage, rejected.code)
+                try:
+                    await websocket.close(code=rejected.code, reason=rejected.reason)
+                except Exception:
+                    pass
             except Exception as exc:
                 if diagnostic_failure == "none":
                     diagnostic_failure = "session_error"
@@ -364,7 +409,10 @@ class RemonteVoiceServer:
                         # Restore the laptop devices before native audio cleanup can
                         # block, fail or be cancelled. The client lock still keeps
                         # a replacement session out until cleanup has completed.
-                        self.on_status("server_ready")
+                        # A session rejected before route activation owns no
+                        # device state, so it must not trigger a restore.
+                        if routes_prepared:
+                            self.on_status("server_ready")
                     finally:
                         log_session_end(LOGGER, websocket, session_id=diagnostic_id,
                                         stage=diagnostic_stage, failure=diagnostic_failure)

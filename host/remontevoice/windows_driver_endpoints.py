@@ -30,6 +30,16 @@ class DriverEndpointInventoryError(RuntimeError):
     """A complete, unambiguous driver endpoint pair could not be verified."""
 
 
+class DriverEndpointInventoryTransientError(DriverEndpointInventoryError):
+    """A device changed while being enumerated; a later retry can see a stable set.
+
+    The Host deliberately hides and shows Windows endpoints around every phone
+    session, so a sweep can legitimately overlap that transition. Treating such
+    an overlap as a permanent identity failure left the audio component latched
+    as unavailable until the Host was restarted.
+    """
+
+
 class _MetadataCleanupError(DriverEndpointInventoryError):
     pass
 
@@ -183,13 +193,13 @@ class _WindowsApi(_com._ComAdapter):
         node = ct.c_uint32()
         buffer = ct.create_unicode_buffer(instance)
         if self._cfg.CM_Locate_DevNodeW(ct.byref(node), buffer, 0) != 0:
-            raise DriverEndpointInventoryError("Endpoint devnode is unavailable")
+            raise DriverEndpointInventoryTransientError("Endpoint devnode is temporarily unavailable")
         return node.value
 
     def node_id(self, node):
         buffer = ct.create_unicode_buffer(_MAX_INSTANCE + 1)
         if self._cfg.CM_Get_Device_IDW(node, buffer, len(buffer), 0) != 0:
-            raise DriverEndpointInventoryError("Endpoint ancestry is unavailable")
+            raise DriverEndpointInventoryTransientError("Endpoint ancestry is temporarily unavailable")
         if "\0" not in buffer[:]:
             raise DriverEndpointInventoryError("Invalid endpoint ancestry")
         return _text(buffer.value, _MAX_INSTANCE)
@@ -197,7 +207,7 @@ class _WindowsApi(_com._ComAdapter):
     def parent(self, node):
         parent = ct.c_uint32()
         if self._cfg.CM_Get_Parent(ct.byref(parent), node, 0) != 0:
-            raise DriverEndpointInventoryError("Endpoint parent is unavailable")
+            raise DriverEndpointInventoryTransientError("Endpoint parent is temporarily unavailable")
         return parent.value
 
     def _property(self, node, property_id, expected_type):
@@ -310,7 +320,8 @@ class WindowsDriverEndpointInventory:
                         references.append(device)
                         state = api.state(device)
                         if type(state) is not int or state != _ACTIVE:
-                            raise DriverEndpointInventoryError("Endpoint disappeared or became inactive")
+                            raise DriverEndpointInventoryTransientError(
+                                "Endpoint disappeared or became inactive during the sweep")
                         identifier = _text(api.device_id(device), 1024)
                         if identifier.casefold() in seen_ids:
                             raise DriverEndpointInventoryError("Duplicate endpoint identity")
@@ -329,7 +340,8 @@ class WindowsDriverEndpointInventory:
                     if (type(state) is not int or state != _ACTIVE or api.device_id(device) != identifier
                             or self._instance(api, device, identifier, flow).casefold() != instance.casefold()
                             or not self._matches(api, instance)):
-                        raise DriverEndpointInventoryError("Driver endpoint changed during observation")
+                        raise DriverEndpointInventoryTransientError(
+                            "Driver endpoint changed during observation")
                 pair = DriverEndpointPair(selected[0][0], selected[1][0])
             except BaseException as error:
                 primary = error
@@ -356,6 +368,9 @@ class WindowsDriverEndpointInventory:
             if cleanup_errors:
                 raise DriverEndpointInventoryError("Inventory cleanup is unconfirmed") from None
             if primary is not None:
+                if isinstance(primary, DriverEndpointInventoryTransientError):
+                    raise DriverEndpointInventoryTransientError(
+                        "Driver endpoint inventory is temporarily unavailable") from None
                 raise DriverEndpointInventoryError("Driver endpoint inventory is unavailable") from None
             if pair is None:
                 raise DriverEndpointInventoryError("Driver endpoint pair was not verified")

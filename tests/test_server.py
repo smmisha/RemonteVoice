@@ -13,7 +13,7 @@ from websockets.asyncio.client import connect
 
 from remontevoice.pairing import PairingAttemptLimiter, PairingManager
 from remontevoice.protocol import encode_control
-from remontevoice.server import RemonteVoiceServer
+from remontevoice.server import RemonteVoiceServer, SessionRejected
 
 
 class FakeAudioBridge:
@@ -262,6 +262,26 @@ class ServerAdmissionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(websocket.close_code, 1012)
         self.assertEqual(websocket.sent, [])
         self.assert_credentials_unchanged()
+
+    async def test_retryable_session_rejection_keeps_listener_pin_and_slot(self):
+        self.server.on_session_start = lambda: SessionRejected(4007, "Audio component is preparing")
+        rejected = AdmissionSocket(self.pin)
+        with patch("remontevoice.server.AudioBridge") as audio:
+            await asyncio.wait_for(self.server._handle_client(rejected), 1)
+        audio.assert_not_called()
+        self.assertEqual(rejected.close_code, 4007)
+        self.assertEqual(rejected.sent, [])
+        self.assertFalse(self.server._stop_requested.is_set())
+        self.assertFalse(self.server._client_lock.locked())
+        self.assert_credentials_unchanged()
+        # Only that session was refused: the same PIN admits the retried one.
+        self.server.on_session_start = None
+        with patch("remontevoice.server.AudioBridge", FakeAudioBridge):
+            retried = AdmissionSocket(self.pin)
+            await asyncio.wait_for(self.server._handle_client(retried), 1)
+        self.assertEqual([reply["type"] for reply in retried.sent], ["auth_ok"])
+        self.assertEqual(self.pairing.authenticate(retried.sent[0]["credential"]),
+                         retried.sent[0]["credential"])
 
     async def test_pin_replaced_during_prepare_cannot_commit_old_pin(self):
         replacement_pin = None

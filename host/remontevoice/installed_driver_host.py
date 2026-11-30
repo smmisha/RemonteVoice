@@ -7,6 +7,7 @@ changes Windows routes/defaults. A controller belongs to one Host run only.
 """
 from __future__ import annotations
 
+import logging
 import math
 import threading
 import time
@@ -19,6 +20,7 @@ from .driver_backend_runtime import DriverBackendRuntime
 from .windows_broker_manifest import PinnedInstalledManifest
 from .windows_driver_endpoints import WindowsDriverEndpointInventory
 
+LOGGER = logging.getLogger("remontevoice.installed_driver")
 _UNAVAILABLE = DriverBackendSnapshot(1, False, False, "", "", 0.0)
 
 
@@ -53,8 +55,18 @@ class InstalledDriverHost:
     @property
     def snapshot(self) -> InstalledDriverHostSnapshot:
         with self._lock:
-            return InstalledDriverHostSnapshot(self._clean and not self._starting,
-                self._error, self._starting, self._stop.is_set())
+            runtime_error = None
+            if self._runtime is not None:
+                try:
+                    runtime_error = getattr(self._runtime.snapshot, "error", None)
+                except Exception:
+                    runtime_error = "runtime_snapshot_failed"
+            return InstalledDriverHostSnapshot(
+                self._clean and not self._starting,
+                self._error or runtime_error,
+                self._starting,
+                self._stop.is_set(),
+            )
 
     def observe(self) -> DriverBackendSnapshot:
         # Runtime.observe() itself is a cache read. No monitor/native work here.
@@ -65,6 +77,22 @@ class InstalledDriverHost:
             return runtime.observe()
         except Exception:
             return _UNAVAILABLE
+
+    def unavailable_reason(self) -> str:
+        """Stable non-secret code naming why readiness is unavailable."""
+        if self._error is not None:
+            return self._error
+        if not self._started:
+            return "not_started"
+        if self._stop.is_set():
+            return "stopped"
+        runtime = self._runtime
+        if runtime is None:
+            return "runtime_missing"
+        try:
+            return runtime.backend.unavailable_reason()
+        except Exception:
+            return "observation_failed"
 
     def guard_is_available(self) -> bool:
         runtime = self._runtime
@@ -77,6 +105,8 @@ class InstalledDriverHost:
 
     def _fail(self, reason: str) -> None:
         with self._lock:
+            if self._error is None:
+                LOGGER.warning("installed_driver_unavailable reason=%s", reason)
             self._error = self._error or reason
 
     def _check_starting(self) -> None:
@@ -131,6 +161,8 @@ class InstalledDriverHost:
             elif phase == "runtime construction" and self._runtime is None:
                 self._runtime, self._runtime_clean = partial, partial is None
                 self._construction_unknown = partial is None
+            LOGGER.warning("installed_driver_start_failed error_type=%s detail=%s",
+                           type(error).__name__, str(error)[:200])
             self._stop.set()
             self._fail("installed_driver_start_failed")
             try:

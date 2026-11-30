@@ -31,9 +31,11 @@ class MixerHealthTests(unittest.TestCase):
         window.input_route = MagicMock()
         window.microphone_guard = MagicMock()
         old = DriverBackendSnapshot(1, True, True, 'render', 'capture', 1.0)
+        window.server.has_active_session = True
         window._audio_backend = DriverAudioBackend(lambda: old, clock=lambda: 2.0)
         with patch('remontevoice.audio_backend.standard_mixer_running') as mixer:
-            window._check_safety_guard(0)
+            for _ in range(3):
+                window._check_safety_guard(0)
         mixer.assert_not_called()
         window.server.stop.assert_called_once()
         for route in (window.output_route, window.input_route, window.microphone_guard):
@@ -41,30 +43,34 @@ class MixerHealthTests(unittest.TestCase):
 
     def test_backend_health_exception_also_restores_routes(self):
         window = headless_window()
+        window.server.has_active_session = True
         window._audio_backend = MagicMock(
             is_available=MagicMock(side_effect=OSError('component unavailable')),
             unavailable_message='Аудиокомпонент недоступен',
         )
-        window._check_safety_guard(0)
+        for _ in range(3):
+            window._check_safety_guard(0)
         window.server.stop.assert_called_once()
         window.output_route.restore.assert_called_once()
         self.assertFalse(window.server_running)
-        window.after.assert_not_called()
 
     def test_missing_mixer_stops_session_and_restores_every_managed_route(self):
         window = headless_window()
         window._audio_backend = AudioBackend(True)
+        window.server.has_active_session = True
         window.input_route = MagicMock()
         window.microphone_guard = MagicMock()
         with patch('remontevoice.audio_backend.standard_mixer_running', return_value=False):
-            window._check_safety_guard(window._server_generation)
+            for _ in range(3):
+                window._check_safety_guard(window._server_generation)
         window.server.stop.assert_called_once()
         window.output_route.restore.assert_called_once()
         window.input_route.restore.assert_called_once()
         window.microphone_guard.restore.assert_called_once()
         self.assertFalse(window.server_running)
         self.assertIn('микшер', window._session_activation_error)
-        window.after.assert_not_called()
+        # The first two failed checks scheduled a grace retry, the third stopped.
+        self.assertEqual(window.after.call_count, 2)
 
     def test_healthy_mixer_keeps_session_and_schedules_next_read_only_poll(self):
         window = headless_window()
@@ -83,3 +89,16 @@ class MixerHealthTests(unittest.TestCase):
                 window._check_safety_guard(generation)
             poll.assert_not_called()
             window.server.stop.assert_not_called()
+
+
+    def test_idle_unavailability_does_not_stop_the_listening_host(self):
+        window = headless_window()
+        window.server.has_active_session = False
+        window._audio_backend = MagicMock(
+            is_available=MagicMock(return_value=False),
+            unavailable_message='component unavailable',
+        )
+        for _ in range(4):
+            window._check_safety_guard(0)
+        window.server.stop.assert_not_called()
+        window.after.assert_called()

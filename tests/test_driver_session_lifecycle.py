@@ -33,7 +33,9 @@ from remontevoice.protocol import MIC_FRAME, SYSTEM_FRAME, encode_audio_frame, e
 from remontevoice.server import RemonteVoiceServer
 from remontevoice.windows_broker_identity import read_current_process_token
 from remontevoice.windows_broker_pipe import NativePipeClient, NativePipeServer
-from remontevoice.windows_driver_endpoints import DriverEndpointPair
+from remontevoice.windows_driver_endpoints import (
+    DriverEndpointInventoryTransientError, DriverEndpointPair,
+)
 
 
 PHONE_PCM = struct.pack('<480f', *([0.125] * 480))
@@ -122,6 +124,8 @@ class DriverSessionLifecycleTests(unittest.IsolatedAsyncioTestCase):
             def observe(self):
                 return PAIR
 
+        self.inventory = Inventory()
+
         name = 'RemonteVoice-session-test-' + secrets.token_hex(6)
 
         def writer_factory():
@@ -146,7 +150,7 @@ class DriverSessionLifecycleTests(unittest.IsolatedAsyncioTestCase):
             self.clients.append(client)
             return client
 
-        self.runtime = DriverBackendRuntime(Inventory(), lambda: BrokerMicSink(client_factory))
+        self.runtime = DriverBackendRuntime(self.inventory, lambda: BrokerMicSink(client_factory))
         await asyncio.to_thread(self.runtime.start)
         await self.wait(self.runtime.backend.is_available)
         self.assertEqual(len(self.clients), 1)
@@ -336,6 +340,40 @@ class DriverSessionLifecycleTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(self.writers), 1)  # Reconnect never creates a writer.
         await next_phone.close()
         await self.wait(lambda: not self.server._client_lock.locked())
+
+
+    async def test_endpoint_churn_after_a_session_keeps_listener_and_next_connect(self):
+        phone = await self.phone()
+        await asyncio.wait_for(phone.recv(), 2)
+        await phone.close()
+        await self.wait(lambda: not self.server._client_lock.locked())
+        self.assertFalse(self.server._stop_requested.is_set())
+        # The Host restores endpoint visibility right after every session; a
+        # sweep that overlaps that transition must be retried, not latched as a
+        # permanent audio-component failure (the defect: only a Host restart
+        # helped, so the next phone connect got close 4007/1011 instead of audio).
+        original = self.inventory.observe
+        flapped = []
+
+        def churn():
+            if not flapped:
+                flapped.append(True)
+                raise DriverEndpointInventoryTransientError('synthetic endpoint churn')
+            return original()
+
+        self.inventory.observe = churn
+        await self.wait(lambda: not self.runtime.backend.is_available())
+        await self.wait(self.runtime.backend.is_available)
+        self.assertEqual(flapped, [True])
+        self.assertIsNone(self.runtime.snapshot.error)
+        retry = await self.phone()
+        desktop = await asyncio.wait_for(retry.recv(), 2)
+        self.assertEqual(desktop, bytes([SYSTEM_FRAME]) + DESKTOP_PCM)
+        self.assertEqual(len(self.bridges), 2)
+        await retry.close()
+        await self.wait(lambda: not self.server._client_lock.locked())
+        self.assertFalse(self.server._stop_requested.is_set())
+        self.assertFalse(self.server.cleanup_failed)
 
 
 if __name__ == '__main__':

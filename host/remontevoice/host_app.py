@@ -13,7 +13,6 @@ import os
 import sys
 import threading
 import time
-from functools import partial
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox, ttk
@@ -36,7 +35,7 @@ from .input_routing import InputRoute, InputRoutingError
 from .network_addresses import private_ipv4_addresses
 from .output_routing import OutputRoute, OutputRoutingError
 from .pairing import PairingManager
-from .server import RemonteVoiceServer
+from .server import RemonteVoiceServer, SessionRejected
 from . import voicemeeter_window
 from .safety_guard import SafetyGuard, SafetyGuardError
 
@@ -99,6 +98,11 @@ class HostWindow(tk.Tk):
         self._driver_runtime_factory = driver_runtime_factory
         self._driver_runtime = None
         self._driver_startup_worker = self._driver_cleanup_worker = None
+        self._driver_reprepare_worker = None
+        self._driver_reprepare_result = None
+        self._driver_reprepare_not_before = 0.0
+        self._driver_session_endpoints: tuple[str, str] | None = None
+        self._session_rejection: SessionRejected | None = None
         self._driver_generation = 0
         self._driver_cancelled = self._driver_ready = False
         self._driver_result = None
@@ -157,6 +161,9 @@ class HostWindow(tk.Tk):
         self._session_restore_failure = ""
         self._session_activation_error = ""
         self._server_generation = 0
+        # Device-endpoint switches can briefly stall broker telemetry; only a
+        # sustained loss of the audio component may stop the session.
+        self._health_failures = 0
         self._safety_guard: SafetyGuard | None = None
         self._output_route_active = False
         self._output_route_error = ""
@@ -475,7 +482,8 @@ class HostWindow(tk.Tk):
 
     def _driver_workers_busy(self) -> bool:
         return any(worker is not None and worker.is_alive()
-                   for worker in (self._driver_startup_worker, self._driver_cleanup_worker))
+                   for worker in (self._driver_startup_worker, self._driver_cleanup_worker,
+                                  self._driver_reprepare_worker))
 
     def _driver_cleanup_confirmed(self) -> bool:
         if self._driver_runtime is None:
@@ -486,9 +494,20 @@ class HostWindow(tk.Tk):
             return False
 
     def _driver_audio_factory(self):
-        from .driver_audio_bridge import DriverAudioBridge
-        owner = self._driver_runtime
-        return partial(DriverAudioBridge, driver_backend=owner.backend, sink_factory=owner.acquire_sink)
+
+        def factory(*args, **options):
+            from .driver_audio_bridge import DriverAudioBridge
+
+            # Resolve the current owner when the phone actually connects: a
+            # transient monitor failure may replace the runtime while the
+            # listener stays open, and this factory must never pin a retired one.
+            owner = self._driver_runtime
+            if owner is None or not self._driver_ready:
+                raise RuntimeError("Аудиокомпонент ноутбука ещё готовится")
+            return DriverAudioBridge(*args, driver_backend=owner.backend,
+                                     sink_factory=owner.acquire_sink, **options)
+
+        return factory
 
     def _prepare_driver_runtime(self) -> bool:
         """Off-Tk startup, before any phone route activation; policy is injected."""
@@ -499,6 +518,8 @@ class HostWindow(tk.Tk):
             if self._driver_ready and not self._driver_cancelled:
                 if self._driver_runtime.backend.is_available():
                     return True
+                LOGGER.warning('audio_component_unavailable stage=start reason=%s',
+                               self._component_unavailable_reason())
                 self._set_status_text('Аудиокомпонент недоступен — остановите подключение')
                 return False
             if not self._driver_cleanup_confirmed():
@@ -652,10 +673,13 @@ class HostWindow(tk.Tk):
             observed = self._driver_runtime.observe()
             capture_id = system_output_id = observed.capture_endpoint_id
             playback_id = virtual_microphone_id = observed.microphone_endpoint_id
+            # A later runtime replacement must reproduce these verified IDs.
+            self._driver_session_endpoints = (capture_id, playback_id)
         else:
             capture_id = self.capture_choices.get(self.capture_var.get())
             playback_id = self.playback_choices.get(self.playback_var.get())
             system_output_id = self.system_output_choices.get(self.system_output_var.get())
+            self._driver_session_endpoints = None
         fallback_output_id = self.fallback_output_choices.get(self.fallback_output_var.get())
         local_microphone_id = self.local_microphone_choices.get(self.local_microphone_var.get())
         mute_local_microphone = bool(self.mute_local_microphone_var.get())
@@ -818,7 +842,22 @@ class HostWindow(tk.Tk):
         except Exception:
             LOGGER.warning("Audio component health check failed")
             available = False
-        if not available:
+        if available:
+            self._health_failures = 0
+        else:
+            # Only an admitted phone session depends on the component. While the
+            # Host just waits, a stale broker snapshot (device visibility churn)
+            # must not stop the listener.
+            if self.server is not None and not self.server.has_active_session:
+                self._health_failures = 0
+                self.after(500, self._check_safety_guard, generation)
+                return
+            self._health_failures += 1
+            if self._health_failures < 3:
+                # Endpoint visibility changes can hide the component for a
+                # moment; retry before tearing the session down.
+                self.after(500, self._check_safety_guard, generation)
+                return
             # A dead mixer still exposes virtual endpoints and silent PCM.
             # Restore laptop devices immediately instead of treating silence
             # as evidence that the audio session is healthy.
@@ -879,13 +918,15 @@ class HostWindow(tk.Tk):
             self.screen_status_var.set("Просмотр разрешён — включите его на телефоне")
 
     def _run_server(self, server: RemonteVoiceServer, generation: int) -> None:
-        driver = self._driver_runtime
         try:
             asyncio.run(server.run())
         except Exception as exc:
             LOGGER.exception("Host server stopped")
             self._post_for_generation(generation, f"server_error: {exc}")
         finally:
+            # A recovery may replace the runtime while the listener runs; the
+            # controller that is current when listening ends must be retired.
+            driver = self._driver_runtime
             if driver is not None:
                 if self._driver_runtime is driver:
                     self._driver_ready = False
@@ -927,11 +968,16 @@ class HostWindow(tk.Tk):
                     return  # The connect event also refreshes the retired pairing QR.
             self._pending_audio_event = (generation, session, status)
 
-    def _request_session_start(self, generation: int) -> bool:
-        """Network thread waits for a confirmed, cancellable UI route transaction."""
+    def _request_session_start(self, generation: int) -> bool | SessionRejected:
+        """Network thread waits for a confirmed, cancellable UI route transaction.
+
+        A retryable refusal returns SessionRejected instead of False so the
+        server can close only this session with 4007 and keep listening.
+        """
         finished = threading.Event()
         cancelled = threading.Event()
-        result = [False]
+        result = [False, None]
+        self._session_rejection = None
         deadline = time.monotonic() + 4.0
 
         def prepare() -> None:
@@ -944,10 +990,13 @@ class HostWindow(tk.Tk):
                                    generation != self._server_generation, self._stopping, self.server_running)
                     return
                 result[0] = self._activate_session_routes()
+                result[1] = self._session_rejection
+                self._session_rejection = None
                 if (cancelled.is_set() or time.monotonic() >= deadline or self._stopping
                         or generation != self._server_generation):
                     self._restore_session_routes()
                     result[0] = False
+                    result[1] = None
             finally:
                 finished.set()
         try:
@@ -960,6 +1009,8 @@ class HostWindow(tk.Tk):
             cancelled.set()
             LOGGER.warning("Session preparation did not finish before UI deadline")
             return False
+        if result[1] is not None:
+            return result[1]
         return result[0]
 
     def _activate_session_routes(self) -> bool:
@@ -981,10 +1032,7 @@ class HostWindow(tk.Tk):
         if not available:
             # Recheck immediately before muting/rerouting, not only on the UI
             # health timer: the component may have died since the last poll.
-            self._stop_host()
-            self._session_activation_error = backend.unavailable_message
-            self._set_status_text("Подключение остановлено")
-            return False
+            return self._reject_unavailable_component(backend)
         if (self._activate_microphone_guard() and self._activate_input_route()
                 and self._activate_output_route()):
             return True
@@ -993,6 +1041,143 @@ class HostWindow(tk.Tk):
         self._session_activation_error = primary_error or "Не удалось подготовить аудиоустройства"
         self._set_status_text("Подключение остановлено")
         return False
+
+    def _component_unavailable_reason(self) -> str:
+        owner = self._driver_runtime
+        if owner is None:
+            return "runtime_missing"
+        try:
+            return owner.unavailable_reason()
+        except Exception:
+            return "observation_failed"
+
+    def _reject_unavailable_component(self, backend: object | None) -> bool:
+        """Refuse only this phone session; keep listening when recovery is possible.
+
+        A driver component that is momentarily unavailable (endpoint churn or a
+        runtime being re-prepared) must not stop the listener: the phone receives
+        a retryable 4007 and the Host retries preparation on its own. A legacy
+        mixer that died stays an irreversible stop, as before.
+        """
+        self._session_rejection = None
+        if backend is None or self._driver_runtime_factory is None:
+            self._stop_host()
+            self._session_activation_error = getattr(backend, "unavailable_message", "")
+            self._set_status_text("Подключение остановлено")
+            return False
+        reason = self._component_unavailable_reason()
+        LOGGER.warning("audio_session_rejected stage=route_prepare reason=%s", reason)
+        self._session_rejection = SessionRejected(4007, "Audio component is preparing")
+        self._set_status_text(
+            "Ноутбук готовит звук — этот сеанс отклонён, повторите подключение через несколько секунд")
+        self._schedule_driver_reprepare()
+        return False
+
+    def _schedule_driver_reprepare(self) -> None:
+        """Bounded, rate-limited recovery of a latched driver runtime off the UI."""
+        if self._driver_runtime_factory is None or not self.server_running or self._stopping:
+            return
+        if self._driver_reprepare_worker is not None and self._driver_reprepare_worker.is_alive():
+            return
+        now = time.monotonic()
+        if now < self._driver_reprepare_not_before:
+            self.after(250, self._schedule_driver_reprepare)
+            return
+        self._driver_reprepare_not_before = now + 2.0
+        generation = self._driver_generation
+        owner = self._driver_runtime
+        self._driver_reprepare_result = None
+
+        def recover() -> None:
+            self._driver_reprepare_result = (generation,
+                                             self._recover_driver_runtime(owner, generation))
+
+        worker = threading.Thread(target=recover, name="remontevoice-driver-reprepare", daemon=True)
+        self._driver_reprepare_worker = worker
+        worker.start()
+        self.after(100, self._finish_driver_reprepare, generation)
+
+    def _recover_driver_runtime(self, owner, generation: int):
+        """Worker side: retry readiness or replace a latched controller."""
+        if (generation != self._driver_generation or self._stopping
+                or not self.server_running):
+            return "cancelled"
+        replacement = None
+        try:
+            if owner is not None and owner.backend.is_available():
+                return "ready"
+            if owner is not None:
+                snapshot = owner.snapshot
+                if getattr(snapshot, "error", None) is None:
+                    # The runtime is still retrying its own monitors; readiness
+                    # comes back without replacing the broker connection.
+                    return "waiting"
+                owner.stop(timeout=1.0)
+                if owner.snapshot.cleanup_confirmed is not True:
+                    return "cleanup_unconfirmed"
+                if generation != self._driver_generation or self._stopping:
+                    return "cancelled"
+            replacement = self._driver_runtime_factory()
+            replacement.start()
+            deadline = time.monotonic() + 3.0
+            while not replacement.backend.is_available():
+                if (generation != self._driver_generation or self._stopping
+                        or not self.server_running or time.monotonic() >= deadline):
+                    try:
+                        replacement.stop(timeout=1.0)
+                    except Exception:
+                        pass
+                    return "cancelled"
+                time.sleep(0.02)
+            expected = self._driver_session_endpoints
+            if expected is not None and not replacement.backend.matches_endpoints(*expected):
+                try:
+                    replacement.stop(timeout=1.0)
+                except Exception:
+                    pass
+                return "endpoint_mismatch"
+            return ("ready_replacement", replacement)
+        except Exception:
+            LOGGER.exception("Driver runtime re-preparation failed")
+            if replacement is not None:
+                try:
+                    replacement.stop(timeout=1.0)
+                except Exception:
+                    LOGGER.warning("Re-prepared driver component cleanup was not confirmed")
+            return "error"
+
+    def _finish_driver_reprepare(self, generation: int) -> None:
+        if generation != self._driver_generation:
+            self._driver_reprepare_worker = None
+            return
+        worker = self._driver_reprepare_worker
+        if worker is not None and worker.is_alive():
+            self.after(100, self._finish_driver_reprepare, generation)
+            return
+        result = self._driver_reprepare_result
+        self._driver_reprepare_worker = None
+        if result is None or result[0] != generation:
+            return
+        outcome = result[1]
+        if isinstance(outcome, tuple) and outcome[0] == "ready_replacement":
+            owner = outcome[1]
+            self._driver_runtime = owner
+            self._audio_backend = owner.backend
+            self._driver_ready = True
+            self._driver_cancelled = False
+            if self.server_running and not self._stopping:
+                self._set_status_text("Аудиокомпонент готов — ожидаю телефон")
+            return
+        if outcome == "waiting" and self.server_running and not self._stopping:
+            self._schedule_driver_reprepare()
+            return
+        if outcome in {"cleanup_unconfirmed", "endpoint_mismatch", "error", "cancelled"}:
+            if outcome == "endpoint_mismatch":
+                self._set_status_text(
+                    "Устройства драйвера изменились — перезапустите RemonteVoice")
+            elif outcome != "cancelled":
+                self._set_status_text("Не удалось подготовить аудиокомпонент повторно")
+            return
 
     def _activate_output_route(self) -> bool:
         if self.output_route is None or self._output_route_active:
@@ -1138,10 +1323,11 @@ class HostWindow(tk.Tk):
 
     def _stop_host(self) -> None:
         self._stopping = True
+        self._session_rejection = None
         if self._driver_runtime_factory is not None:
             self._driver_cancelled = True
             self._driver_ready = False
-            self._driver_generation += 1
+            self._driver_generation += 1  # Invalidates any running re-preparation.
         if self._driver_runtime_factory is not None and self._driver_runtime is not None:
             try:
                 # Do not wait for the startup worker to finish before cancelling

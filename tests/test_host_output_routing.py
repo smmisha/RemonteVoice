@@ -30,6 +30,7 @@ def headless_window():
     """Use real UI handlers with inert widgets and a mocked route; never open Tk."""
     window = types.SimpleNamespace(
         output_route=MagicMock(),
+        _health_failures=0,
         input_route=None,
         _input_route_error="",
         _input_route_active=False,
@@ -50,6 +51,11 @@ def headless_window():
         _driver_ready=False,
         _driver_result=None,
         _driver_cleanup_error='',
+        _driver_reprepare_worker=None,
+        _driver_reprepare_result=None,
+        _driver_reprepare_not_before=0.0,
+        _driver_session_endpoints=None,
+        _session_rejection=None,
         _close_deadline=None,
         _host_lease=types.SimpleNamespace(held=True, release=MagicMock()),
         _safety_guard=MagicMock(armed=True),
@@ -114,6 +120,8 @@ def headless_window():
         "_check_safety_guard",
         "_driver_workers_busy", "_driver_cleanup_confirmed", "_driver_audio_factory",
         "_prepare_driver_runtime", "_finish_driver_startup", "_begin_driver_cleanup",
+        "_component_unavailable_reason", "_reject_unavailable_component",
+        "_schedule_driver_reprepare", "_recover_driver_runtime", "_finish_driver_reprepare",
     ):
         setattr(window, name, types.MethodType(getattr(HostWindow, name), window))
     return window

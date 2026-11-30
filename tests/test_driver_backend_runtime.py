@@ -8,7 +8,9 @@ from unittest.mock import AsyncMock, MagicMock, Mock, patch
 from remontevoice.broker_mic_sink import BrokerSinkSnapshot
 from remontevoice.driver_backend_runtime import DriverBackendRuntime, DriverRuntimeError, DriverRuntimeStopError
 from remontevoice.driver_audio_bridge import DriverAudioBridge
-from remontevoice.windows_driver_endpoints import DriverEndpointPair
+from remontevoice.windows_driver_endpoints import (
+    DriverEndpointInventoryTransientError, DriverEndpointPair,
+)
 
 
 PAIR = DriverEndpointPair('render-id', 'microphone-id')
@@ -30,14 +32,14 @@ class Sink:
         self.controls = []
         self.frames = []
         self.stop_calls = 0
-        self.stop_error = self.control_hook = None
+        self.stop_error = self.control_hook = self.error = None
         self.stamp = None
 
     @property
     def snapshot(self):
         now = self.clock() if self.stamp is None else self.stamp
         return BrokerSinkSnapshot(0, 0, len(self.frames), self.enabled, self.enabled,
-                                  self.started and not self.closed, self.closed, None, now, now)
+                                  self.started and not self.closed, self.closed, self.error, now, now)
 
     def start(self):
         self.started = True
@@ -675,6 +677,64 @@ class DriverBackendRuntimeTests(unittest.TestCase):
         self.assertEqual(len(errors), 1)
         self.assertFalse(self.sink.started)
         self.runtime.stop()
+
+    def churn(self, error=None):
+        raise error or DriverEndpointInventoryTransientError('synthetic endpoint churn')
+
+    def test_transient_inventory_churn_recovers_without_latching_failure(self):
+        self.start()
+        calls = {'count': 0}
+        def flapping():
+            calls['count'] += 1
+            if calls['count'] <= 3:
+                self.churn()
+            return PAIR
+        self.inventory.observe.side_effect = flapping
+        wait_for(lambda: not self.runtime.backend.is_available())
+        wait_for(self.runtime.backend.is_available)
+        self.assertIsNone(self.runtime.snapshot.error)
+        self.assertTrue(self.runtime.backend.matches_endpoints(*('render-id', 'microphone-id')))
+        # The next phone session reuses the same broker connection.
+        lease = self.runtime.acquire_sink()
+        lease.start()
+        self.assertTrue(lease.set_enabled(True))
+        lease.stop()
+        self.factory.assert_called_once_with()
+        self.assertEqual(self.sink.stop_calls, 0)
+
+    def test_persistent_inventory_churn_latches_after_bounded_grace(self):
+        self.start()
+        self.inventory.observe.side_effect = self.churn
+        deadline = time.monotonic() + 6
+        while self.runtime.snapshot.error is None and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(self.runtime.snapshot.error, 'endpoint_inventory_failed')
+        self.assertFalse(self.runtime.backend.is_available())
+
+    def test_churn_keeps_an_admitted_lease_continuous_until_grace(self):
+        self.start()
+        lease = self.runtime.acquire_sink()
+        lease.start()
+        self.assertTrue(lease.set_enabled(True))
+        self.inventory.observe.side_effect = self.churn
+        wait_for(lambda: not self.runtime.backend.is_available())
+        self.assertEqual(self.runtime.observe().broker_authenticated, False)
+        # The admitted call is not torn down by the Host's own endpoint churn.
+        self.assertTrue(self.runtime.guard_is_available())
+        self.inventory.observe.side_effect = None
+        self.inventory.observe.return_value = PAIR
+        wait_for(self.runtime.backend.is_available)
+        self.assertTrue(self.runtime.guard_is_available())
+        lease.stop()
+        self.assertTrue(lease.snapshot.cleanup_confirmed)
+
+    def test_dead_broker_sink_latches_runtime_error_for_replacement(self):
+        self.start()
+        self.assertIsNone(self.runtime.snapshot.error)
+        self.sink.error = 'broker_pipe_error'
+        self.sink.closed = True
+        wait_for(lambda: self.runtime.snapshot.error == 'broker_sink_failed')
+        self.assertFalse(self.runtime.backend.is_available())
 
 
 if __name__ == '__main__':

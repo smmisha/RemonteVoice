@@ -352,6 +352,23 @@ class InstalledDriverHostTests(unittest.TestCase):
         self.make_runtime.assert_not_called()
         self.assertTrue(host.snapshot.cleanup_confirmed)
 
+    def test_runtime_error_is_propagated_through_host_snapshot(self):
+        host = self.host()
+        host.start()
+        self.runtime.snapshot_error = None
+        self.runtime.stop_error = None
+        orig_snapshot = Runtime.snapshot
+        try:
+            Runtime.snapshot = property(lambda s: SimpleNamespace(
+                cleanup_confirmed=s.cleanup_confirmed,
+                error=getattr(s, "snapshot_error", None),
+            ))
+            self.assertIsNone(host.snapshot.error)
+            self.runtime.snapshot_error = "broker_sink_failed"
+            self.assertEqual(host.snapshot.error, "broker_sink_failed")
+        finally:
+            Runtime.snapshot = orig_snapshot
+
     def test_runtime_constructor_partial_owner_remains_retained_until_real_cleanup(self):
         error = RuntimeError("Runtime constructor failed")
         error.cleanup_owner = self.runtime

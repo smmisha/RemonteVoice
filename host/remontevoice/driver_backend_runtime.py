@@ -7,6 +7,7 @@ runtime closes the underlying connection. No routes/defaults are changed here.
 """
 from __future__ import annotations
 
+import logging
 import math
 import threading
 import time
@@ -14,7 +15,9 @@ from dataclasses import dataclass
 
 from .audio_backend import DriverAudioBackend, DriverBackendSnapshot
 from .broker_mic_sink import BrokerSinkSnapshot
-from .windows_driver_endpoints import DriverEndpointPair
+from .windows_driver_endpoints import DriverEndpointInventoryTransientError, DriverEndpointPair
+
+LOGGER = logging.getLogger("remontevoice.driver_runtime")
 
 
 class DriverRuntimeError(RuntimeError):
@@ -44,6 +47,15 @@ def _unavailable() -> DriverBackendSnapshot:
 
 
 class DriverBackendRuntime:
+    # The Host hides/shows Windows endpoints around every session. A sweep that
+    # overlaps that transition is retried for this long before it is treated as
+    # a real endpoint failure; readiness stays unavailable meanwhile, so a new
+    # phone can never start against an unverified pair.
+    _MONITOR_RETRY_GRACE_SECONDS = 3.0
+    _MONITOR_RETRY_INTERVAL = 0.1
+    # Session-continuity guard tolerance for the same bounded transition.
+    _GUARD_CHURN_GRACE_SECONDS = 2.5
+
     def __init__(self, inventory, sink_factory, *, clock=time.monotonic):
         if not callable(getattr(inventory, 'observe', None)) or not callable(sink_factory) or not callable(clock):
             raise TypeError('Trusted endpoint inventory and inert broker factory required')
@@ -64,6 +76,8 @@ class DriverBackendRuntime:
         self._error = None
         self._cached = _unavailable()
         self._guard_health = (False, 0.0, 0.0, 0.0)
+        self._monitor_churn_until = 0.0
+        self._monitor_failure_since = 0.0
         self._health_sample_sequence = 0
         self._health_published_sequence = 0
         self.backend = DriverAudioBackend(self.observe, clock=clock, max_age=0.5)
@@ -108,7 +122,10 @@ class DriverBackendRuntime:
             elif lease._control_inflight:
                 deadline = lease._transition_deadline
             else:
-                return self.backend.is_available()
+                # The admitted lease keeps continuity across the Host's own
+                # endpoint-visibility transition; new routes and new leases
+                # still require a fresh verified observation.
+                return self.backend.is_available() or self._monitor_churn_active()
             try:
                 now = self._clock()
                 healthy, inventory, observed, progress = self._guard_health
@@ -130,8 +147,41 @@ class DriverBackendRuntime:
             return DriverRuntimeSnapshot(self._used, self._stop.is_set(), self._lease is not None,
                                          clean, self._error)
 
+    def _monitor_churn_active(self) -> bool:
+        """Bounded tolerance window while endpoint visibility is being changed."""
+        try:
+            deadline = self._monitor_churn_until
+            return bool(deadline) and self._clock() < deadline
+        except Exception:
+            return False
+
+    def _mark_monitor_churn(self, error: BaseException) -> None:
+        try:
+            now = self._clock()
+            with self._lock:
+                if not self._monitor_failure_since:
+                    self._monitor_failure_since = now
+                    self._monitor_churn_until = now + self._MONITOR_RETRY_GRACE_SECONDS
+                    LOGGER.warning("driver_inventory_churn start error_type=%s",
+                                   type(error).__name__)
+                self._cached = _unavailable()
+                self._guard_health = (False, 0.0, 0.0, 0.0)
+            self._stop.wait(self._MONITOR_RETRY_INTERVAL)
+        except Exception:
+            pass
+
+    def _mark_monitor_stable(self) -> None:
+        try:
+            with self._lock:
+                self._monitor_churn_until = 0.0
+                self._monitor_failure_since = 0.0
+        except Exception:
+            pass
+
     def _fail(self, reason: str) -> None:
         with self._lock:
+            if self._error is None:
+                LOGGER.warning("driver_runtime_unavailable reason=%s", reason)
             self._error = self._error or reason
             self._cached = _unavailable()
             self._guard_health = (False, 0.0, 0.0, 0.0)
@@ -181,7 +231,9 @@ class DriverBackendRuntime:
                                  threading.Thread(target=self._health_worker, name='rv-driver-health', daemon=True)]
                 for worker in self._workers:
                     worker.start()
-        except BaseException:
+        except BaseException as error:
+            LOGGER.warning("driver_runtime_start_failed error_type=%s detail=%s",
+                           type(error).__name__, str(error)[:200])
             self._fail('runtime_start_failed')
             # Caller retains this runtime and must call stop to confirm cleanup.
             raise
@@ -209,19 +261,37 @@ class DriverBackendRuntime:
                         if primary is None or isinstance(primary, Exception) and not isinstance(error, Exception):
                             primary = error
                 if primary is not None:
+                    if (isinstance(primary, DriverEndpointInventoryTransientError)
+                            and not self._stop.is_set()):
+                        # A sweep may overlap the Host's own endpoint-visibility
+                        # change; retry a bounded number of times instead of
+                        # latching the whole audio component as failed.
+                        if (self._monitor_failure_since
+                                and self._clock() - self._monitor_failure_since
+                                > self._MONITOR_RETRY_GRACE_SECONDS):
+                            raise primary
+                        self._mark_monitor_churn(primary)
+                        continue
                     raise primary
                 if not self._inventory_clean:
                     raise DriverRuntimeError('Endpoint inventory cleanup unconfirmed')
                 now = self._clock()
-                if (type(pair) is not DriverEndpointPair or not 0 <= now - started < 0.5
-                        or any(type(v) is not str or not v.strip() or len(v) > 1024
-                               for v in (pair.capture_endpoint_id, pair.microphone_endpoint_id))
+                if type(pair) is not DriverEndpointPair:
+                    raise DriverRuntimeError('Invalid endpoint observation')
+                if not 0 <= now - started < 0.5:
+                    # A sweep that was slow because devices were being hidden or
+                    # shown is retried; it says nothing about the verified pair.
+                    self._mark_monitor_churn(DriverRuntimeError('Slow endpoint observation'))
+                    continue
+                if (any(type(v) is not str or not v.strip() or len(v) > 1024
+                        for v in (pair.capture_endpoint_id, pair.microphone_endpoint_id))
                         or pair.capture_endpoint_id.casefold() == pair.microphone_endpoint_id.casefold()):
                     raise DriverRuntimeError('Invalid endpoint observation')
                 with self._lock:
                     if self._pair is not None and self._pair != pair:
                         raise DriverRuntimeError('Driver endpoint identities changed')
                     self._pair, self._inventory_at = pair, started
+                self._mark_monitor_stable()
                 self._stop.wait(0.25)
         except BaseException as error:
             if not isinstance(error, Exception):
@@ -230,10 +300,13 @@ class DriverBackendRuntime:
 
     def _health_worker(self) -> None:
         try:
-            while not self._stop.is_set():
+            while not self._stop.is_set() and self._error is None:
                 self._refresh_health()
+                if self._error is not None:
+                    break
                 self._stop.wait(0.04)
         except BaseException:
+            LOGGER.warning("driver_health_worker_stopped")
             self._fail('broker_health_failed')
         finally:
             self._cached = _unavailable()
@@ -248,6 +321,13 @@ class DriverBackendRuntime:
         if pair is None or sink is None:
             return
         status = sink.snapshot
+        if (type(status) is BrokerSinkSnapshot
+                and (status.error is not None or status.worker_alive is False)
+                and not self._stop.is_set()):
+            # BrokerMicSink is single-use: once its worker stops or latches an
+            # error (such as PipeTimeoutError), runtime replacement is required.
+            self._fail('broker_sink_failed')
+            return
         now = self._clock()
         stamps = (inventory_at, status.observed_at, status.progress_at)
         transport = (type(status) is BrokerSinkSnapshot
@@ -278,6 +358,8 @@ class DriverBackendRuntime:
     def request_stop(self) -> None:
         """Close admission immediately; no native I/O, joins or cleanup here."""
         self._stop.set()
+        self._monitor_churn_until = 0.0
+        self._monitor_failure_since = 0.0
         self._cached = _unavailable()
         self._guard_health = (False, 0.0, 0.0, 0.0)
 

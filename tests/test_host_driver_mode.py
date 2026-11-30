@@ -10,6 +10,7 @@ from remontevoice.installed_driver_host import InstalledDriverHost
 import test_host_output_routing as fixtures
 import test_driver_backend_runtime as runtime_fixtures
 from remontevoice.driver_backend_runtime import DriverBackendRuntime
+from remontevoice.server import SessionRejected
 
 headless_window = fixtures.headless_window
 
@@ -43,7 +44,13 @@ class HostDriverModeTests(fixtures.HeadlessHostTests):
         self.assertEqual(server.call_args.kwargs['capture_device_id'],'own-render')
         self.assertEqual(server.call_args.kwargs['playback_device_id'],'own-mic')
         factory=server.call_args.kwargs['audio_factory']
-        self.assertIs(factory.keywords['driver_backend'],owner.backend)
+        # The factory resolves the current controller when the phone connects,
+        # so listener recovery can replace a retired runtime.
+        with patch('remontevoice.driver_audio_bridge.DriverAudioBridge') as bridge:
+            factory('own-render','own-mic',object(),object(),object(),object())
+        bridge.assert_called_once()
+        self.assertIs(bridge.call_args.kwargs['driver_backend'],owner.backend)
+        self.assertIs(bridge.call_args.kwargs['sink_factory'],owner.acquire_sink)
         self.assertEqual(window.config_data['playback_device_id'],'legacy-aux')
         self.assertEqual(window.config_data['capture_device_id'],'legacy-b1')
         self.assertEqual(self.safety_class.start.call_args.args[1:],
@@ -145,13 +152,20 @@ class HostDriverModeTests(fixtures.HeadlessHostTests):
         window=headless_window();owner=controller()
         window._driver_runtime_factory=Mock();window._driver_runtime=owner
         window._audio_backend=owner.backend;owner.backend.is_available.return_value=False
+        owner.unavailable_reason.return_value='observation_stale'
         window._check_safety_guard(0)
         window.server.stop.assert_not_called();window.output_route.restore.assert_not_called()
         self.assertEqual(window.after.call_args.args[0],500)
-        window._stop_host=Mock()
+        window._stop_host=Mock();window._schedule_driver_reprepare=Mock()
         self.assertFalse(window._activate_session_routes())
-        window._stop_host.assert_called_once()
+        # A temporarily unavailable driver component refuses only this session:
+        # listening, recovery guard and device routes stay untouched.
+        window._stop_host.assert_not_called()
         window.output_route.activate.assert_not_called()
+        self.assertEqual(window._session_rejection.code,4007)
+        self.assertEqual(window._session_rejection.reason,'Audio component is preparing')
+        self.assertIn('готовит звук',window.status_var.get())
+        window._schedule_driver_reprepare.assert_called_once_with()
 
     def test_timer_does_not_stop_host_while_previous_phone_mute_is_still_confirming(self):
         sink = runtime_fixtures.Sink()
@@ -257,6 +271,76 @@ class HostDriverModeTests(fixtures.HeadlessHostTests):
         self.assertIn('не подтверждена',window.status_var.get())
         self.assertEqual(window.start_button['state'],'disabled')
         self.assertIsNone(window._driver_cleanup_worker)
+
+    def test_temporary_component_failure_refuses_only_the_session(self):
+        window=headless_window();owner=controller()
+        window._driver_runtime_factory=Mock();window._driver_runtime=owner
+        window._audio_backend=owner.backend;owner.backend.is_available.return_value=False
+        owner.unavailable_reason.return_value='observation_stale'
+        window.server_running=True;window._stopping=False
+        window._schedule_driver_reprepare=Mock()
+        window.after=Mock(side_effect=lambda delay,callback,*args:callback(*args))
+        result=window._request_session_start(0)
+        self.assertIsInstance(result,SessionRejected)
+        self.assertEqual((result.code,result.reason),(4007,'Audio component is preparing'))
+        window.server.stop.assert_not_called()
+        window._schedule_driver_reprepare.assert_called_once_with()
+        self.assertIsNone(window._session_rejection)
+        window.output_route.activate.assert_not_called()
+
+    def test_latched_runtime_is_replaced_only_with_the_verified_endpoints(self):
+        window=headless_window();old=controller()
+        old.backend.is_available.return_value=False
+        old.snapshot=SimpleNamespace(cleanup_confirmed=False,error='endpoint_inventory_failed')
+        old.stop.side_effect=lambda **_:setattr(old.snapshot,'cleanup_confirmed',True)
+        replacement=controller()
+        window._driver_runtime=old;window._driver_runtime_factory=Mock(return_value=replacement)
+        window._driver_generation=3;window.server_running=True;window._stopping=False
+        window._driver_session_endpoints=('own-render','own-mic')
+        outcome=window._recover_driver_runtime(old,3)
+        self.assertEqual(outcome[0],'ready_replacement');self.assertIs(outcome[1],replacement)
+        old.stop.assert_called_once_with(timeout=1.0)
+        replacement.start.assert_called_once_with()
+        replacement.backend.matches_endpoints.assert_called_once_with('own-render','own-mic')
+        window._driver_reprepare_worker=None
+        window._driver_reprepare_result=(3,outcome)
+        window._finish_driver_reprepare(3)
+        self.assertIs(window._driver_runtime,replacement)
+        self.assertIs(window._audio_backend,replacement.backend)
+        self.assertTrue(window._driver_ready)
+
+    def test_transient_runtime_unavailability_is_never_replaced(self):
+        window=headless_window();old=controller()
+        old.backend.is_available.return_value=False
+        old.snapshot=SimpleNamespace(cleanup_confirmed=False,error=None)
+        window._driver_runtime=old;window._driver_runtime_factory=Mock()
+        window.server_running=True;window._stopping=False
+        self.assertEqual(window._recover_driver_runtime(old,0),'waiting')
+        old.stop.assert_not_called();window._driver_runtime_factory.assert_not_called()
+
+    def test_replacement_with_changed_endpoint_ids_is_retired_not_adopted(self):
+        window=headless_window();old=controller()
+        old.backend.is_available.return_value=False
+        old.snapshot=SimpleNamespace(cleanup_confirmed=False,error='endpoint_inventory_failed')
+        old.stop.side_effect=lambda **_:setattr(old.snapshot,'cleanup_confirmed',True)
+        replacement=controller();replacement.backend.matches_endpoints.return_value=False
+        window._driver_runtime=old;window._driver_runtime_factory=Mock(return_value=replacement)
+        window._driver_generation=1;window.server_running=True;window._stopping=False
+        window._driver_session_endpoints=('own-render','own-mic')
+        self.assertEqual(window._recover_driver_runtime(old,1),'endpoint_mismatch')
+        replacement.stop.assert_called_once_with(timeout=1.0)
+        self.assertIs(window._driver_runtime,old)
+
+    def test_recovery_worker_stops_replacement_when_host_stops_meanwhile(self):
+        window=headless_window();old=controller()
+        old.snapshot=SimpleNamespace(cleanup_confirmed=False,error=None)
+        old.backend.is_available.return_value=False
+        window._driver_runtime=old;window._driver_runtime_factory=Mock()
+        window.server_running=True;window._stopping=False
+        window._driver_generation=0
+        self.assertEqual(window._recover_driver_runtime(old,0),'waiting')
+        window._stopping=True
+        self.assertEqual(window._recover_driver_runtime(old,0),'cancelled')
 
     def test_invalid_user_inputs_do_not_boot_driver_or_leave_stop_inaccessible(self):
         window=fixtures.HostOutputRoutingTests.configured_window(self)

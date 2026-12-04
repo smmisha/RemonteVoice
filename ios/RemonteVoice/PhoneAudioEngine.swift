@@ -248,10 +248,11 @@ final class PhoneAudioEngine {
         let session = AVAudioSession.sharedInstance()
         sessionConfigured = true
         try session.setPreferredSampleRate(48_000)
+        try? session.setPreferredIOBufferDuration(0.01)
         try session.setCategory(
             .playAndRecord,
             mode: .default,
-            options: [.defaultToSpeaker, .allowBluetooth, .allowBluetoothA2DP]
+            options: [.defaultToSpeaker, .allowBluetoothA2DP]
         )
         try session.setActive(true)
     }
@@ -383,8 +384,16 @@ final class PhoneAudioEngine {
         // tap must never wait for their configuration lock: drop this buffer.
         guard lock.try() else { return }
         defer { lock.unlock() }
-        guard !stopped, captureInstalled, let converter,
-              let output = AVAudioPCMBuffer(
+        guard !stopped, captureInstalled, let converter else { return }
+        if inputBuffer.format.sampleRate == 48_000,
+           inputBuffer.format.channelCount == 1,
+           inputBuffer.format.commonFormat == .pcmFormatFloat32,
+           let monoSamples = inputBuffer.floatChannelData?[0],
+           inputBuffer.frameLength > 0 {
+            appendMonoSamplesAndEmit(monoSamples, count: Int(inputBuffer.frameLength), onFrame: onFrame)
+            return
+        }
+        guard let output = AVAudioPCMBuffer(
                 pcmFormat: monoFormat,
                 frameCapacity: AVAudioFrameCount(
                     ceil(Double(inputBuffer.frameLength) * 48_000 / inputBuffer.format.sampleRate) + 16
@@ -406,10 +415,15 @@ final class PhoneAudioEngine {
               let monoSamples = output.floatChannelData?[0],
               output.frameLength > 0 else { return }
 
-        pendingSamples.append(contentsOf: UnsafeBufferPointer(
-            start: monoSamples,
-            count: Int(output.frameLength)
-        ))
+        appendMonoSamplesAndEmit(monoSamples, count: Int(output.frameLength), onFrame: onFrame)
+    }
+
+    private func appendMonoSamplesAndEmit(
+        _ monoSamples: UnsafePointer<Float>,
+        count: Int,
+        onFrame: (Data) -> Void
+    ) {
+        pendingSamples.append(contentsOf: UnsafeBufferPointer(start: monoSamples, count: count))
         while pendingSamples.count >= 480 {
             let packetSamples = Array(pendingSamples.prefix(480))
             pendingSamples.removeFirst(480)

@@ -111,8 +111,8 @@ checks = {
         "@MainActor\nfinal class " in sources[name] for name in ("BridgeClient", "BridgeModel")
     ),
     "single_bounded_pcm_sender_no_dispatch_per_frame": (
-        "maximumPendingFrames = 6" in client
-        and "maximumAge: TimeInterval = 0.5" in client
+        "maximumPendingFrames = 24" in client
+        and "maximumAge: TimeInterval = 1.5" in client
         and "inFlight == nil" in client
         and "sendQueue" not in client
         and ".async {" not in client

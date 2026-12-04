@@ -462,7 +462,7 @@ final class BridgeClient {
     }
 }
 
-/// One socket send in flight, at most six pending PCM frames and one control.
+/// One socket send in flight, at most 24 pending PCM frames and four controls.
 /// Audio callbacks never create DispatchQueue blocks or Tasks.
 final class BoundedSocketWriter {
     private struct Pending {
@@ -471,9 +471,9 @@ final class BoundedSocketWriter {
         let queuedAt: TimeInterval
     }
 
-    private static let maximumPendingFrames = 6
+    private static let maximumPendingFrames = 24
     private static let maximumPendingControls = 4
-    private static let maximumAge: TimeInterval = 0.5
+    private static let maximumAge: TimeInterval = 1.5
     private let lock = NSLock()
     private var socket: URLSessionWebSocketTask?
     private var frames: [Pending] = []

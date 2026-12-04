@@ -1,5 +1,5 @@
 {
-  "observed_at_utc": "2026-11-29T01:54:20.156060+00:00",
+  "observed_at_utc": "2026-12-04T21:16:43.938192+00:00",
   "proof_level": "source-inspection-only",
   "swift": null,
   "swiftc": null,
@@ -27,8 +27,8 @@
   },
   "sources": {
     "ios/RemonteVoice/PairingInfo.swift": "d7378adbea7290b225e50d2685cb1e91032853ed352c13cc3b540c9697133b80",
-    "ios/RemonteVoice/BridgeClient.swift": "08f3b9cdcb5f105a965c97f35e835c53f46a714f2babe0c0132cb9abe32fe40d",
+    "ios/RemonteVoice/BridgeClient.swift": "298e7fb2f09bcec0c8f2ebe42f6bd75933b8be558f3050e8de039e23bb19720c",
     "ios/RemonteVoice/BridgeModel.swift": "079151658d142641db9601e660d63a23d8dc58f786f99c3f39c8a04efd63846d",
-    "ios/RemonteVoice/PhoneAudioEngine.swift": "6c21bf3db9caac5b32e137df9bf2b5c14465e847e94c3113aa99c46e28ca85a7"
+    "ios/RemonteVoice/PhoneAudioEngine.swift": "073dd9a4b208ceb2aeca380711bb1847fe5531bc8e1715f5cf0731500606ebc7"
   }
 }

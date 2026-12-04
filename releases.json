@@ -1,25 +1,30 @@
 {
-  "releaseTag": "v0.1.50",
-  "releaseUrl": "https://github.com/smmisha/RemonteVoice/releases/tag/v0.1.50",
+  "releaseTag": "v0.1.51",
+  "releaseUrl": "https://github.com/smmisha/RemonteVoice/releases/tag/v0.1.51",
   "windows": {
-    "version": "0.1.50",
+    "version": "0.1.51",
     "msStoreUrl": "",
-    "setupUrl": "https://github.com/smmisha/RemonteVoice/releases/download/v0.1.50/RemonteVoice-Setup-0.1.50.zip",
-    "setupFile": "RemonteVoice-Setup-0.1.50.zip",
-    "setupBytes": 48154928,
-    "setupSha256": "4cd20c122ff9635ab1695a163b6e3effee9f2fe03703071d665ba29da0cdd8d4"
+    "setupUrl": "https://github.com/smmisha/RemonteVoice/releases/download/v0.1.51/RemonteVoice-Setup-0.1.51.zip",
+    "setupFile": "RemonteVoice-Setup-0.1.51.zip",
+    "setupBytes": 48160691,
+    "setupSha256": "451bc545353281e06b90a926e8240c961c3e30839328d01236e37a30f15233a8"
   },
   "android": {
-    "version": "0.1.42",
+    "version": "0.1.43",
     "packageId": "dev.remontevoice.android",
-    "apkUrl": "https://github.com/smmisha/RemonteVoice/releases/download/v0.1.50/RemonteVoice-Android-0.1.42-release.apk",
-    "apkFile": "RemonteVoice-Android-0.1.42-release.apk",
-    "apkBytes": 2178182,
-    "apkSha256": "9cdf025f6330a40912777da7cd291b823c0394c5e732842bc1bc5e876d704fce",
+    "apkUrl": "https://github.com/smmisha/RemonteVoice/releases/download/v0.1.51/RemonteVoice-Android-0.1.43-release.apk",
+    "apkFile": "RemonteVoice-Android-0.1.43-release.apk",
+    "apkBytes": 2178414,
+    "apkSha256": "1bea35881c08a52510e0ab120e9567cb38768df6db31cb6abc126bfdf9658346",
     "certSha256": "24e7a3bf3ceda0f066213ea97a84d840e717641fedc7cf40683255a2a41f22ed"
   },
   "ios": {
-    "status": "soon",
-    "minOs": "17.0"
+    "status": "ready",
+    "version": "0.1.51",
+    "minOs": "17.0",
+    "ipaUrl": "https://github.com/smmisha/RemonteVoice/releases/download/v0.1.51/RemonteVoice-iPhone-unsigned.ipa",
+    "ipaFile": "RemonteVoice-iPhone-unsigned.ipa",
+    "ipaBytes": 704184,
+    "ipaSha256": "9dc0e1b6c889493ba38cfcf78072a667da3bc98b8c7bd8e19bd08dcbf64ed4d0"
   }
 }

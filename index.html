@@ -126,7 +126,7 @@
                     <p class="platform-sub" data-i18n="winSub">Хост, виртуальный аудиодрайвер и QR-сопряжение</p>
                   </div>
                 </div>
-                <span class="status-badge is-ready tabular" data-i18n="winBadge">Релиз v0.1.51</span>
+                <span class="status-badge is-ready tabular" data-i18n="winBadge">Релиз v0.1.52</span>
               </div>
 
               <div class="platform-body" style="margin-top: 16px;">
@@ -150,27 +150,27 @@
                 <span id="win-store-label" data-i18n="winStorePending">Microsoft Store — скоро</span>
               </a>
 
-              <a id="win-setup-link" class="btn btn-primary" href="https://github.com/smmisha/RemonteVoice/releases/download/v0.1.51/RemonteVoice-Setup-0.1.51.zip" download="RemonteVoice-Setup-0.1.51.zip">
+              <a id="win-setup-link" class="btn btn-primary" href="https://github.com/smmisha/RemonteVoice/releases/download/v0.1.52/RemonteVoice-Setup-0.1.52.exe" download="RemonteVoice-Setup-0.1.52.exe">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M12 3v12" />
                   <path d="m7 10 5 5 5-5" />
                   <path d="M5 20h14" />
                 </svg>
-                <span data-i18n="winSetupBtn">Скачать установщик ZIP</span>
+                <span data-i18n="winSetupBtn">Скачать установщик (.exe)</span>
               </a>
 
               <p class="platform-sub" data-i18n="winStoreHint">
-                Публикация в Microsoft Store на проверке; пока доступен прямой архив установщика (install.cmd).
+                Единый установщик: сам ставит RemonteVoice, правило брандмауэра и подписанный аудиодрайвер (Voicemeeter Banana). Публикация в Microsoft Store на проверке.
               </p>
 
               <div class="artifact-meta tabular">
-                <span id="win-setup-size">0.1.51 · 45.9 МБ</span>
-                <button type="button" id="win-sha-btn" class="copy-hash" data-hash="451bc545353281e06b90a926e8240c961c3e30839328d01236e37a30f15233a8" data-i18n-title="copyHashLabel" title="Копировать SHA-256">
+                <span id="win-setup-size">0.1.52 · 68.9 МБ</span>
+                <button type="button" id="win-sha-btn" class="copy-hash" data-hash="7b016a2789af0f61270a77d3ff8020942f5c51d5a8405a3616e27c7cb6314c5a" data-i18n-title="copyHashLabel" title="Копировать SHA-256">
                   <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                     <rect x="9" y="9" width="11" height="11" rx="2" />
                     <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
                   </svg>
-                  <span data-hash-label>SHA-256: 451bc545…f15233a8</span>
+                  <span data-hash-label>SHA-256: 7b016a27…b6314c5a</span>
                 </button>
               </div>
             </div>
@@ -208,7 +208,7 @@
             </div>
 
             <div class="platform-actions">
-              <a id="android-apk-link" class="btn btn-primary" href="https://github.com/smmisha/RemonteVoice/releases/download/v0.1.51/RemonteVoice-Android-0.1.43-release.apk" download="RemonteVoice-Android-0.1.43-release.apk">
+              <a id="android-apk-link" class="btn btn-primary" href="https://github.com/smmisha/RemonteVoice/releases/download/v0.1.52/RemonteVoice-Android-0.1.43-release.apk" download="RemonteVoice-Android-0.1.43-release.apk">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M12 3v12" />
                   <path d="m7 10 5 5 5-5" />
@@ -265,7 +265,7 @@
             </div>
 
             <div class="platform-actions">
-              <a id="ios-ipa-link" class="btn btn-primary" href="https://github.com/smmisha/RemonteVoice/releases/download/v0.1.51/RemonteVoice-iPhone-unsigned.ipa" download="RemonteVoice-iPhone-unsigned.ipa">
+              <a id="ios-ipa-link" class="btn btn-primary" href="https://github.com/smmisha/RemonteVoice/releases/download/v0.1.52/RemonteVoice-iPhone-unsigned.ipa" download="RemonteVoice-iPhone-unsigned.ipa">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <path d="M12 3v12" />
                   <path d="m7 10 5 5 5-5" />
@@ -381,7 +381,7 @@
             <span class="step-tag" data-i18n="step1Tag">Шаг 1 · ПК</span>
             <h3 data-i18n="step1Title">Установите Windows Host</h3>
             <p data-i18n="step1Body">
-              Распакуйте RemonteVoice-Setup-0.1.51.zip и запустите install.cmd от имени администратора (или дождитесь релиза в Microsoft Store). Разрешите доступ для частной сети в брандмауэре Windows.
+              Запустите RemonteVoice-Setup-0.1.52.exe — установщик автоматически поставит приложение, настроит брандмауэр и виртуальный аудиодрайвер (после первой установки драйвера перезагрузите ПК).
             </p>
           </div>
 
@@ -414,9 +414,9 @@
 
         <div class="faq-list">
           <details class="faq-item">
-            <summary data-i18n="faq1Q">Почему Windows SmartScreen или брандмауэр просят подтверждение при установке ZIP?</summary>
+            <summary data-i18n="faq1Q">Почему Windows SmartScreen просит подтверждение при запуске .exe установщика?</summary>
             <div class="faq-answer" data-i18n-html="faq1A">
-              Установочный пакет собран из открытого репозитория и пока распространяется без коммерческого EV-сертификата. Приложение поднимает локальный сервер на TCP-порту <code>8765</code> и ставит тестово подписанный виртуальный аудиодрайвер <code>RemonteVoiceAudio</code>. Все хэши SHA-256 публикуются рядом со сборкой — их можно сверить перед запуском.
+              Установщик собран из открытого репозитория и пока распространяется без коммерческого EV-сертификата кода. Внутри встроен официально подписанный аудиодрайвер Voicemeeter Banana (работает с Secure Boot), а приложение настраивает локальное правило брандмауэра на порту TCP <code>8765</code>. Полный SHA-256 опубликован прямо на странице для проверки файла.
             </div>
           </details>
 

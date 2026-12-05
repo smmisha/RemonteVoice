@@ -1,18 +1,22 @@
 {
-  "releaseTag": "v0.1.51",
-  "releaseUrl": "https://github.com/smmisha/RemonteVoice/releases/tag/v0.1.51",
+  "releaseTag": "v0.1.52",
+  "releaseUrl": "https://github.com/smmisha/RemonteVoice/releases/tag/v0.1.52",
   "windows": {
-    "version": "0.1.51",
+    "version": "0.1.52",
     "msStoreUrl": "",
-    "setupUrl": "https://github.com/smmisha/RemonteVoice/releases/download/v0.1.51/RemonteVoice-Setup-0.1.51.zip",
-    "setupFile": "RemonteVoice-Setup-0.1.51.zip",
-    "setupBytes": 48160691,
-    "setupSha256": "451bc545353281e06b90a926e8240c961c3e30839328d01236e37a30f15233a8"
+    "setupUrl": "https://github.com/smmisha/RemonteVoice/releases/download/v0.1.52/RemonteVoice-Setup-0.1.52.exe",
+    "setupFile": "RemonteVoice-Setup-0.1.52.exe",
+    "setupBytes": 72233280,
+    "setupSha256": "7b016a2789af0f61270a77d3ff8020942f5c51d5a8405a3616e27c7cb6314c5a",
+    "msixUrl": "https://github.com/smmisha/RemonteVoice/releases/download/v0.1.52/RemonteVoice-0.1.52.0-x64.msix",
+    "msixFile": "RemonteVoice-0.1.52.0-x64.msix",
+    "msixBytes": 50276466,
+    "msixSha256": "fbaf5c182f7fca10b8a9d85f3e5c8fef7cbc877d81d80ccc8b43741696ea4886"
   },
   "android": {
     "version": "0.1.43",
     "packageId": "dev.remontevoice.android",
-    "apkUrl": "https://github.com/smmisha/RemonteVoice/releases/download/v0.1.51/RemonteVoice-Android-0.1.43-release.apk",
+    "apkUrl": "https://github.com/smmisha/RemonteVoice/releases/download/v0.1.52/RemonteVoice-Android-0.1.43-release.apk",
     "apkFile": "RemonteVoice-Android-0.1.43-release.apk",
     "apkBytes": 2178414,
     "apkSha256": "1bea35881c08a52510e0ab120e9567cb38768df6db31cb6abc126bfdf9658346",
@@ -22,7 +26,7 @@
     "status": "ready",
     "version": "0.1.51",
     "minOs": "17.0",
-    "ipaUrl": "https://github.com/smmisha/RemonteVoice/releases/download/v0.1.51/RemonteVoice-iPhone-unsigned.ipa",
+    "ipaUrl": "https://github.com/smmisha/RemonteVoice/releases/download/v0.1.52/RemonteVoice-iPhone-unsigned.ipa",
     "ipaFile": "RemonteVoice-iPhone-unsigned.ipa",
     "ipaBytes": 704184,
     "ipaSha256": "9dc0e1b6c889493ba38cfcf78072a667da3bc98b8c7bd8e19bd08dcbf64ed4d0"
